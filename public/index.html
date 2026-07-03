@@ -440,23 +440,38 @@
       <div style="font-size:10px;color:#555;line-height:1.4;margin-bottom:10px;">
         Cycles random monsters, outfits &amp; backgrounds at increasing speed. Add up to 3 copy blocks that fly across the screen.
       </div>
-      <div style="margin-bottom:10px;">
+      <div style="margin-bottom:8px;">
         <h2>Duration <span id="tempoDurReadout" style="font-size:10px;color:#f59e0b;font-weight:700;">9s</span></h2>
         <input type="range" id="tempoDuration" min="7" max="11" step="1" value="9" style="width:100%;accent-color:#f59e0b;">
         <div style="display:flex;justify-content:space-between;font-size:10px;color:#444;margin-top:2px;"><span>7s</span><span>11s</span></div>
       </div>
+      <div style="margin-bottom:10px;">
+        <h2>Frenzy <span id="tempoLevelReadout" style="font-size:10px;color:#f59e0b;font-weight:700;">3 — Default</span></h2>
+        <input type="range" id="tempoLevel" min="1" max="5" step="1" value="3" style="width:100%;accent-color:#f59e0b;">
+        <div style="display:flex;justify-content:space-between;font-size:10px;color:#444;margin-top:2px;"><span>Chill</span><span>Ludicrous</span></div>
+      </div>
       <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:10px;">
-        <input type="text" id="tempoText1" placeholder="Text 1 — slides in at ~20%" maxlength="40"
+        <input type="text" id="tempoText1" placeholder="Text 1 — flies in at ~20%" maxlength="40"
           style="font-size:11px;padding:7px 9px;background:#1e1e2a;border:1px solid #2a2a3a;border-radius:6px;color:#ddd;width:100%;">
-        <input type="text" id="tempoText2" placeholder="Text 2 — drops in at ~50%" maxlength="40"
+        <input type="text" id="tempoText2" placeholder="Text 2 — flies in at ~50%" maxlength="40"
           style="font-size:11px;padding:7px 9px;background:#1e1e2a;border:1px solid #2a2a3a;border-radius:6px;color:#ddd;width:100%;">
-        <input type="text" id="tempoText3" placeholder="Text 3 — sweeps in at ~80%" maxlength="40"
+        <input type="text" id="tempoText3" placeholder="Text 3 — slams in at ~80%, stays" maxlength="40"
           style="font-size:11px;padding:7px 9px;background:#1e1e2a;border:1px solid #2a2a3a;border-radius:6px;color:#ddd;width:100%;">
       </div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:11px;color:#aaa;cursor:pointer;margin-bottom:10px;">
+        <input type="checkbox" id="tempoIllustrationsOnly" style="accent-color:#f59e0b;width:14px;height:14px;">
+        Illustrated backgrounds only (no flat colors)
+      </label>
       <button id="tempoReelBtn" type="button"
         style="width:100%;padding:11px 0;background:#451a03;border:1px solid #f59e0b;color:#fbbf24;border-radius:8px;cursor:pointer;font-size:13px;font-weight:700;letter-spacing:.5px;">
         ⚡ Generate Tempo Reel
       </button>
+      <div id="tempoExportBar" style="display:none;margin-top:8px;">
+        <a id="tempoDownloadLink" href="#" download
+          style="display:block;text-align:center;padding:9px 0;background:#1a2a1a;border:1px solid #15803d;color:#86efac;border-radius:8px;font-size:12px;font-weight:700;letter-spacing:.5px;text-decoration:none;">
+          ⬇️ Download Tempo Reel
+        </a>
+      </div>
     </div>
 
     <div class="veo-only">
@@ -957,11 +972,6 @@
         });
         frame.clothing.push(value);
         el.classList.add("selected");
-        // Hat and wig are mutually exclusive — equipping a hat clears the wig.
-        if (newSlot === "hat" && frame.wig) {
-          frame.wig = null;
-          document.querySelectorAll('.thumb[data-type="wig"]').forEach(t => t.classList.remove("selected"));
-        }
       }
     } else if (type === "mood") {
       // Mood is required — can be changed but not cleared. Always has a value.
@@ -990,16 +1000,6 @@
         document.querySelectorAll(`.thumb[data-type="${type}"], .color-swatch[data-type="${type}"]`).forEach(t => t.classList.remove("selected"));
         frame[type] = value;
         el.classList.add("selected");
-        // Wig and hat are mutually exclusive — equipping a wig removes any hat.
-        if (type === "wig" && value) {
-          const hatItems = frame.clothing.filter(c => clothingSlot(c) === "hat");
-          hatItems.forEach(h => {
-            frame.clothing.splice(frame.clothing.indexOf(h), 1);
-            document.querySelectorAll('.thumb[data-type="clothing"]').forEach(t => {
-              if (t.dataset.value === h) t.classList.remove("selected");
-            });
-          });
-        }
       }
     }
 
@@ -1958,29 +1958,40 @@
   document.getElementById("fartBtn").addEventListener("click", renderFartFromActive);
 
   // ── Tempo Reel ───────────────────────────────────────────────
-  const tempoDurEl = document.getElementById("tempoDuration");
+  const tempoDurEl     = document.getElementById("tempoDuration");
   const tempoDurReadout = document.getElementById("tempoDurReadout");
   tempoDurEl.addEventListener("input", () => {
     tempoDurReadout.textContent = tempoDurEl.value + "s";
+  });
+
+  const tempoLevelEl = document.getElementById("tempoLevel");
+  const tempoLevelReadout = document.getElementById("tempoLevelReadout");
+  const FRENZY_LABELS = { 1: "1 — Chill", 2: "2 — Building", 3: "3 — Default", 4: "4 — Frantic", 5: "5 — Ludicrous" };
+  tempoLevelEl.addEventListener("input", () => {
+    tempoLevelReadout.textContent = FRENZY_LABELS[tempoLevelEl.value] || tempoLevelEl.value;
   });
 
   document.getElementById("tempoReelBtn").addEventListener("click", async () => {
     const btn = document.getElementById("tempoReelBtn");
     const status = document.getElementById("status");
     document.getElementById("approveBar").classList.remove("visible");
+    document.getElementById("tempoExportBar").style.display = "none";
     pendingFile = null;
     pendingCellSnapshot = null;
     btn.disabled = true;
     btn.style.opacity = ".5";
     status.className = "status";
     const dur = parseInt(tempoDurEl.value, 10) || 9;
-    status.textContent = `⏳ Rendering ${dur}s Tempo Reel...`;
+    const frenzy = parseInt(tempoLevelEl.value, 10) || 3;
+    status.textContent = `⏳ Rendering ${dur}s Tempo Reel (frenzy ${frenzy})...`;
     try {
       const res = await fetch("/api/tempo-reel", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           duration: dur,
+          tempoLevel: frenzy,
+          bgMode: document.getElementById("tempoIllustrationsOnly").checked ? "illustrations" : "mixed",
           texts: [
             document.getElementById("tempoText1").value.trim(),
             document.getElementById("tempoText2").value.trim(),
@@ -1994,6 +2005,11 @@
       status.className = "status success";
       status.textContent = "✅ Tempo Reel ready! " + data.file;
       showPendingVideo(data.file);
+      // Show direct download link
+      const dl = document.getElementById("tempoDownloadLink");
+      dl.href = "/videos/" + data.file;
+      dl.download = data.file;
+      document.getElementById("tempoExportBar").style.display = "block";
     } catch (e) {
       status.className = "status error";
       status.textContent = "❌ " + e.message;
