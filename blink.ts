@@ -21,34 +21,33 @@ import * as os from "os";
 import * as path from "path";
 import { execSync } from "child_process";
 import sharp from "sharp";
+import { mulberry32, hashSeed } from "./utils/rng";
 
 // ----------------------------------------------------------------
-// Constants — paths and monster taxonomy (kept independent of generate.ts
-// so this module can run standalone)
+// Constants — monster taxonomy now lives in constants.ts (single source of
+// truth shared with routes/assets.ts); this module keeps its own paths.
 // ----------------------------------------------------------------
+import { BIG_MONSTERS, SMALL_MONSTERS, MONSTER_FOLDER, type Monster, type BigMonster, type SmallMonster } from "./constants";
+export type { Monster, BigMonster, SmallMonster };
+
 const MONSTERS_DIR = path.join(__dirname, "..", "habitBeast", "public");
 
-const BIG_MONSTERS   = ["frank", "wolf", "murk", "biggs"] as const;
-const SMALL_MONSTERS = ["stumbles", "iggs", "wrapps", "entsy"] as const;
-type BigMonster   = typeof BIG_MONSTERS[number];
-type SmallMonster = typeof SMALL_MONSTERS[number];
-export type Monster      = BigMonster | SmallMonster;
 // EyeState — full set ported from HabitBeast/src/constants/monsters.ts.
 // "openWide" / "partialLeft" / "partialRight" are richer variants picked at
 // each phase transition (see resolveEyeState). "openUp" is the eye-roll state,
-// triggered midway through the alternate window for sad/upset moods.
-export type EyeState     = "open" | "openWide" | "partial" | "partialLeft" | "partialRight" | "closed" | "openUp";
+// triggered midway through the alternate window for sad/upset moods. "wink"
+// is a rare ambient hold (see generateTimeline's forceEyeState).
+export type EyeState     = "open" | "openWide" | "partial" | "partialLeft" | "partialRight" | "closed" | "openUp" | "wink";
 type BasePhase    = "open" | "partial";
 export type Mood         = "happy" | "okay" | "excited" | "sad" | "upset";
 
-// All seven eye states — handy for "render every reference frame" loops.
+// All eight eye states — handy for "render every reference frame" loops.
 const EYE_STATES: readonly EyeState[] =
-  ["open", "openWide", "partial", "partialLeft", "partialRight", "closed", "openUp"] as const;
+  ["open", "openWide", "partial", "partialLeft", "partialRight", "closed", "openUp", "wink"] as const;
 
-const EYE_FOLDER: Record<Monster, string> = {
-  frank: "Frank", wolf: "Wolf", murk: "Murk", biggs: "Biggs",
-  stumbles: "Stumbles", iggs: "Iggs", wrapps: "Wrapps", entsy: "Entsy",
-};
+// Arms/ folders use the same per-monster names as Eyes/ — one shared map.
+const EYE_FOLDER = MONSTER_FOLDER;
+const ARM_FOLDER = MONSTER_FOLDER;
 
 const isBig = (m: string): m is BigMonster =>
   (BIG_MONSTERS as readonly string[]).includes(m);
@@ -135,29 +134,9 @@ function resolveEyeState(base: BasePhase, mood: Mood, rng: () => number): EyeSta
 
 // ----------------------------------------------------------------
 // Seeded RNG — keeps clip rendering deterministic so regenerating a
-// "frank/happy/yellow" clip produces the same blink pattern every time
-// ----------------------------------------------------------------
-function mulberry32(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6D2B79F5) | 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function hashSeed(s: string): number {
-  // FNV-1a
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
-}
-
+// "frank/happy/yellow" clip produces the same blink pattern every time.
+// mulberry32/hashSeed now live in ./utils/rng (shared with routes/tempo.ts
+// and utils/autoModel.ts) — imported above.
 // ----------------------------------------------------------------
 // Timeline generation
 // Output is a list of {state, duration} blocks summing to exactly totalSec,
@@ -173,8 +152,14 @@ export function generateTimeline(
   seed: number,
   opts: {
     tailOpenMin?: number;
-    forceEyeRollAt?: number;
-    forceEyeRollDur?: number;
+    /** Absolute time (sec) to force the eye to `forceEyeState` for `forceEyeStateDur`.
+     *  Ignored if it would land outside the timeline. Used for both the sad/upset
+     *  eyeRoll behavior (default state "openUp") and the ambient wink beat
+     *  (state "wink") — same mechanism, different target state. */
+    forceEyeStateAt?: number;
+    /** Eye state to force at forceEyeStateAt. Default: "openUp" (eyeRoll). */
+    forceEyeState?: EyeState;
+    forceEyeStateDur?: number;
     /** 0..1 — chance per phase boundary that mood shifts +/-1 step. Default 0.25. */
     moodDriftChance?: number;
   } = {},
@@ -185,8 +170,9 @@ export function generateTimeline(
   let blinkRange = HEAVY_MOODS.has(mood) ? BLINK_INTERVAL.heavy : BLINK_INTERVAL.normal;
   let isRollMood = mood === "sad" || mood === "upset";
   const tailOpenMin = opts.tailOpenMin ?? 0.5;
-  const forceRollAt = opts.forceEyeRollAt;
-  const forceRollDur = opts.forceEyeRollDur ?? 1.4;
+  const forceStateAt = opts.forceEyeStateAt;
+  const forceState = opts.forceEyeState ?? "openUp";
+  const forceStateDur = opts.forceEyeStateDur ?? 1.4;
   const driftChance = opts.moodDriftChance ?? 0.25;
 
   const pickIn = (r: { min: number; max: number }) => r.min + rng() * (r.max - r.min);
@@ -230,14 +216,15 @@ export function generateTimeline(
     t += dur;
   };
 
-  // Optional forced eye-roll (used by behavior cascades — see GridCell.behavior).
-  // Ignored if it would land outside the timeline.
-  let forcedRollPending = forceRollAt !== undefined && forceRollAt < totalSec;
+  // Optional forced eye state (used by behavior cascades — see GridCell.behavior
+  // for eyeRoll, and the ambient wink beat). Ignored if it would land outside
+  // the timeline.
+  let forcedStatePending = forceStateAt !== undefined && forceStateAt < totalSec;
 
   while (t < totalSec) {
     const candidates: number[] = [phaseEnd, nextBlinkAt, totalSec];
     if (eyeRollAt !== null && !inEyeRoll) candidates.push(eyeRollAt);
-    if (forcedRollPending && forceRollAt! > t) candidates.push(forceRollAt!);
+    if (forcedStatePending && forceStateAt! > t) candidates.push(forceStateAt!);
     const stopAt = Math.min(...candidates);
 
     if (stopAt === totalSec) {
@@ -245,12 +232,12 @@ export function generateTimeline(
       break;
     }
 
-    if (forcedRollPending && stopAt === forceRollAt) {
-      // Caller-driven eye-roll: flip to openUp for forceRollDur, then resume.
-      push(phaseEye, forceRollAt! - t);
-      const dur = Math.min(forceRollDur, totalSec - t);
-      push("openUp", dur);
-      forcedRollPending = false;
+    if (forcedStatePending && stopAt === forceStateAt) {
+      // Caller-driven forced eye state: hold forceState for forceStateDur, then resume.
+      push(phaseEye, forceStateAt! - t);
+      const dur = Math.min(forceStateDur, totalSec - t);
+      push(forceState, dur);
+      forcedStatePending = false;
       // Don't disturb the natural phase machine — phaseEnd may now be in the past.
       // If so, end the phase immediately on the next iteration.
       continue;
@@ -400,6 +387,13 @@ export interface FrameOpts {
    *  styled variant (`Mouths/<style><MoodCap>.png` — e.g. prettyHappy.png). */
   mouthStyle?: string;
   fartFrame?: number;      // 1..8 — overlays Fart/fart{N}.png behind the monster body
+  /** Off-hand arm pose. Body art has no arms baked in — this layer (and mainArm)
+   *  always renders, defaulting to "rest" when omitted. Pulls
+   *  {size}/Arms/{MonsterFolder}/off[Scratch1|Scratch2|Wave1|Wave2].png. */
+  offArm?: "rest" | "scratch1" | "scratch2" | "wave1" | "wave2";
+  /** Main-hand arm pose — "fist" for fart-strain/flex, else "rest". Pulls
+   *  {size}/Arms/{MonsterFolder}/main[Fist].png. */
+  mainArm?: "rest" | "fist";
   width: number;
   height: number;
 }
@@ -427,6 +421,16 @@ const wigTopPath = (size: "Big" | "Small", wig: string) =>
   wig.startsWith("Class/")
     ? path.join(MONSTERS_DIR, size, "Class", `${wig.slice(6)}Top.png`)
     : path.join(MONSTERS_DIR, size, "Paired", `${wig}Top.png`);
+
+// Arm layer paths — body art has no arms baked in (verified against the live
+// asset PNGs), so these always render. off*/main* filenames mirror the
+// live HabitBeast app's OffArmPose/MainArmPose naming exactly.
+const offArmPath = (size: "Big" | "Small", monster: Monster, pose: NonNullable<FrameOpts["offArm"]>) => {
+  const file = pose === "rest" ? "off.png" : `off${pose[0].toUpperCase()}${pose.slice(1)}.png`;
+  return path.join(MONSTERS_DIR, size, "Arms", ARM_FOLDER[monster], file);
+};
+const mainArmPath = (size: "Big" | "Small", monster: Monster, pose: NonNullable<FrameOpts["mainArm"]>) =>
+  path.join(MONSTERS_DIR, size, "Arms", ARM_FOLDER[monster], pose === "rest" ? "main.png" : "mainFist.png");
 
 // Mood-aware overlay paths. As of the recent HabitBeast consolidation, both
 // mustaches and lip styles live in {size}/Mouths/ — each style ships 5 mood
@@ -460,7 +464,7 @@ function clothingBucket(filename: string): ClothingBucket {
 }
 
 export async function composeFrame(opts: FrameOpts): Promise<Buffer> {
-  const { monster, mood, eyeState, bgColor, backgroundImage, clothing = [], bottom, cape, wig, mustache, mouthStyle, fartFrame, width, height } = opts;
+  const { monster, mood, eyeState, bgColor, backgroundImage, clothing = [], bottom, cape, wig, mustache, mouthStyle, fartFrame, offArm, mainArm, width, height } = opts;
   const size = sizeFor(monster);
 
   // Bucket clothing so each piece lands at the right z-depth. Pants/shoes/chest
@@ -471,19 +475,24 @@ export async function composeFrame(opts: FrameOpts): Promise<Buffer> {
 
   // Layer order (bottom → top), mirroring MonsterAvatar.tsx:
   //
-  //   fart cloud → cape bottom → bottom slot → monster body
+  //   fart cloud → cape bottom → bottom slot → off arm → main arm → monster body
   //     → pants → shoes → chest                       (body-region clothing)
   //     → mouth (default or styled) → mustache → eyes   (face stack)
   //     → cape top → beard → hat → other              (above-face accessories)
   //
   // Beard sits ABOVE cape top so beards drape over the cape collar. Hats still
-  // render on top so cowboy hats / caps cover the head cleanly.
+  // render on top so cowboy hats / caps cover the head cleanly. Arms sit
+  // directly behind the body (verified: body art has no arms baked in) —
+  // same relative order the live app uses (off arm, then main arm, both
+  // behind the body).
   const layers: string[] = [];
   if (fartFrame !== undefined) layers.push(fartFramePath(fartFrame));
   if (cape)   layers.push(capeBottomPath(size, cape));
   if (wig)    layers.push(wigBottomPath(size, wig));
   if (bottom) layers.push(path.join(MONSTERS_DIR, "Bottom", bottom));
-  layers.push(path.join(MONSTERS_DIR, `${monster}.png`));
+  layers.push(offArmPath(size, monster, offArm ?? "rest"));
+  layers.push(mainArmPath(size, monster, mainArm ?? "rest"));
+  layers.push(path.join(MONSTERS_DIR, "Monsters", `${monster}.png`));
   for (const c of byBucket.pants) layers.push(path.join(MONSTERS_DIR, size, c));
   for (const c of byBucket.shoes) layers.push(path.join(MONSTERS_DIR, size, c));
   for (const c of byBucket.chest) layers.push(path.join(MONSTERS_DIR, size, c));
@@ -574,10 +583,11 @@ export interface BlinkClipOpts {
   width?: number;          // default: 1080
   height?: number;         // default: 1080
   seed?: number | string;  // default: hash of (monster, mood, bgColor, durationSec)
-  /** Force an eye-roll (openUp) at this absolute time within the clip. */
-  forceEyeRollAt?: number;
-  /** Duration of the forced eye-roll in seconds. Default: 1.4 */
-  forceEyeRollDur?: number;
+  /** Force an eye state (default "openUp", i.e. eye-roll) at this absolute time. */
+  forceEyeStateAt?: number;
+  forceEyeState?: EyeState;
+  /** Duration of the forced eye state in seconds. Default: 1.4 */
+  forceEyeStateDur?: number;
   outputPath: string;
 }
 
@@ -598,8 +608,9 @@ export async function renderBlinkClip(opts: BlinkClipOpts): Promise<string> {
     width = 1080,
     height = 1080,
     seed = `${monster}-${mood}-${bgColor}-${durationSec}`,
-    forceEyeRollAt,
-    forceEyeRollDur,
+    forceEyeStateAt,
+    forceEyeState,
+    forceEyeStateDur,
     outputPath,
   } = opts;
 
@@ -611,7 +622,7 @@ export async function renderBlinkClip(opts: BlinkClipOpts): Promise<string> {
   try {
     // 1. Generate the blink timeline first so we know which (mood, eye) tuples
     //    actually appear. With mood drift on, the timeline may use multiple moods.
-    const timeline = generateTimeline(mood, durationSec, seedNum, { forceEyeRollAt, forceEyeRollDur });
+    const timeline = generateTimeline(mood, durationSec, seedNum, { forceEyeStateAt, forceEyeState, forceEyeStateDur });
 
     // 2. Render exactly the unique (mood, eyeState) tuples we'll need.
     const tupleKey = (b: Block) => `${b.mood}_${b.state}`;
@@ -821,12 +832,319 @@ export async function renderFartClip(opts: FartClipOpts): Promise<string> {
 }
 
 // ----------------------------------------------------------------
+// Gesture clips — wave / scratch, ported directly from MonsterAvatar.tsx's
+// runWaveSequence / runScratchSequence (source app, not re-derived). Modeled
+// as two independent tracks (eye/mood, arm) merged at render time, mirroring
+// how the source app runs them as independent state machines that never
+// fight over the same variable (isFartingRef/isScratchingRef/isWavingRef all
+// gate each other there) — same reason only one gesture plays per clip here.
+// Fart is deliberately NOT one of the gestures below: callers should use
+// renderFartClip directly for that (see routes/generate.ts), since its
+// choreography is already a complete, self-contained sequence and its ~6.4s
+// length doesn't compose alongside another gesture in a short clip anyway.
+// ----------------------------------------------------------------
+const GESTURE_FRAME_SEC = 0.26; // 260ms — MonsterAvatar.tsx's GESTURE_FRAME_MS
+
+type ArmPose  = { mainArm: NonNullable<FrameOpts["mainArm"]>; offArm: NonNullable<FrameOpts["offArm"]> };
+type ArmBlock = ArmPose & { duration: number };
+type EyeMoodBlock = { eyeState: EyeState; mood: Mood; duration: number };
+
+interface GestureBeat {
+  duration: number;
+  /** Overrides the eye/mood track for this span when set (segments sum to `duration`). */
+  eyeMood?: EyeMoodBlock[];
+  /** Arm track for this span (segments sum to `duration`). */
+  arm: ArmBlock[];
+}
+
+function buildGestureBeat(gesture: "wave" | "scratch", baseMood: Mood, rng: () => number): GestureBeat {
+  if (gesture === "wave") {
+    // 3 or 4 cycles (50/50), each cycle = wave1 + wave2 @ 260ms, then one
+    // final 260ms back to rest. Doesn't touch eyes/mouth. MonsterAvatar.tsx:570-593.
+    const cycles = rng() < 0.5 ? 3 : 4;
+    const arm: ArmBlock[] = [];
+    for (let i = 0; i < cycles; i++) {
+      arm.push({ mainArm: "rest", offArm: "wave1", duration: GESTURE_FRAME_SEC });
+      arm.push({ mainArm: "rest", offArm: "wave2", duration: GESTURE_FRAME_SEC });
+    }
+    arm.push({ mainArm: "rest", offArm: "rest", duration: GESTURE_FRAME_SEC });
+    return { duration: (2 * cycles + 1) * GESTURE_FRAME_SEC, arm };
+  }
+  // scratch — look-around intro (partialLeft 2.0s -> partialRight 1.0s), then
+  // eyes closed + mood forced happy for 3.0s while the off arm alternates
+  // scratch1/scratch2 every 500ms (6 beats, starting on scratch1).
+  // MonsterAvatar.tsx:488-542.
+  return {
+    duration: 6.0,
+    eyeMood: [
+      { eyeState: "partialLeft",  mood: baseMood, duration: 2.0 },
+      { eyeState: "partialRight", mood: baseMood, duration: 1.0 },
+      { eyeState: "closed",       mood: "happy",  duration: 3.0 },
+    ],
+    arm: [
+      { mainArm: "rest", offArm: "rest",     duration: 3.0 },
+      { mainArm: "rest", offArm: "scratch1", duration: 0.5 },
+      { mainArm: "rest", offArm: "scratch2", duration: 0.5 },
+      { mainArm: "rest", offArm: "scratch1", duration: 0.5 },
+      { mainArm: "rest", offArm: "scratch2", duration: 0.5 },
+      { mainArm: "rest", offArm: "scratch1", duration: 0.5 },
+      { mainArm: "rest", offArm: "scratch2", duration: 0.5 },
+    ],
+  };
+}
+
+// Slices `blocks` so a cut window [at, at+dur) falls exactly on block edges,
+// splitting any block that straddles a cut point. Generic over both the
+// (mood, eyeState) track and the (mainArm, offArm) track — only `duration`
+// matters for the cutting itself.
+function cutTimeline<T extends { duration: number }>(
+  blocks: T[], at: number, dur: number,
+): { before: T[]; after: T[] } {
+  const before: T[] = [];
+  const after: T[] = [];
+  let t = 0;
+  for (const b of blocks) {
+    const bStart = t, bEnd = t + b.duration;
+    t = bEnd;
+    if (bEnd <= at + 1e-6) { before.push(b); continue; }
+    if (bStart >= at + dur - 1e-6) { after.push(b); continue; }
+    if (bStart < at) before.push({ ...b, duration: at - bStart });
+    if (bEnd > at + dur) after.push({ ...b, duration: bEnd - (at + dur) });
+  }
+  return { before, after };
+}
+
+function spliceBeat<T extends { duration: number }>(base: T[], insert: T[], at: number): T[] {
+  const insertDur = insert.reduce((s, b) => s + b.duration, 0);
+  const { before, after } = cutTimeline(base, at, insertDur);
+  return [...before, ...insert, ...after];
+}
+
+// Merges the eye/mood track and the arm track into one list of segments,
+// each holding a stable (mood, eyeState, mainArm, offArm) tuple — the shape
+// the concat-list renderer (same pattern as renderBlinkClip/renderFartClip)
+// needs. Splits at the union of both tracks' boundary timestamps.
+type MergedBlock = { mood: Mood; state: EyeState; mainArm: ArmPose["mainArm"]; offArm: ArmPose["offArm"]; duration: number };
+function mergeGestureTracks(eyeMood: Block[], arm: ArmBlock[]): MergedBlock[] {
+  const boundaries = new Set<number>([0]);
+  let t = 0;
+  for (const b of eyeMood) { t += b.duration; boundaries.add(Math.round(t * 1000) / 1000); }
+  t = 0;
+  for (const b of arm) { t += b.duration; boundaries.add(Math.round(t * 1000) / 1000); }
+  const sorted = [...boundaries].sort((a, b) => a - b);
+
+  const sampleAt = <T extends { duration: number }>(blocks: T[], time: number): T => {
+    let acc = 0;
+    for (const b of blocks) {
+      if (time < acc + b.duration - 1e-6) return b;
+      acc += b.duration;
+    }
+    return blocks[blocks.length - 1];
+  };
+
+  const merged: MergedBlock[] = [];
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const segStart = sorted[i], segEnd = sorted[i + 1];
+    const duration = segEnd - segStart;
+    if (duration <= 1e-6) continue;
+    const eb = sampleAt(eyeMood, segStart);
+    const ab = sampleAt(arm, segStart);
+    merged.push({ mood: eb.mood, state: eb.state, mainArm: ab.mainArm, offArm: ab.offArm, duration });
+  }
+  return merged;
+}
+
+export interface GestureClipOpts extends BlinkClipOpts {
+  /** Which gesture to splice into the idle loop. "none" (default) plays the
+   *  plain idle loop — same as renderBlinkClip, just via the merged-track path. */
+  gesture?: "wave" | "scratch" | "none";
+  /** Absolute time (sec) the gesture starts. Default: centered in the clip. */
+  gestureAt?: number;
+}
+
+export async function renderGestureClip(opts: GestureClipOpts): Promise<string> {
+  const {
+    monster,
+    mood = "happy",
+    bgColor = "#FFE566",
+    clothing,
+    bottom,
+    cape,
+    wig,
+    mustache,
+    mouthStyle,
+    backgroundImage,
+    durationSec = 8,
+    fps = 24,
+    width = 1080,
+    height = 1080,
+    seed = `${monster}-${mood}-${bgColor}-${durationSec}`,
+    gesture = "none",
+    gestureAt,
+    forceEyeStateAt,
+    forceEyeState,
+    forceEyeStateDur,
+    outputPath,
+  } = opts;
+
+  ensureFfmpeg();
+
+  const seedNum = typeof seed === "number" ? seed : hashSeed(seed);
+  const rng = mulberry32(seedNum);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `gesture-${monster}-`));
+
+  try {
+    let eyeMoodTrack: Block[] = generateTimeline(mood, durationSec, seedNum, { forceEyeStateAt, forceEyeState, forceEyeStateDur });
+    let armTrack: ArmBlock[] = [{ mainArm: "rest", offArm: "rest", duration: durationSec }];
+
+    if (gesture !== "none") {
+      const beat = buildGestureBeat(gesture, mood, rng);
+      const at = gestureAt ?? Math.max(0, Math.min(durationSec - beat.duration, (durationSec - beat.duration) / 2));
+      armTrack = spliceBeat(armTrack, beat.arm, at);
+      if (beat.eyeMood) {
+        const insert: Block[] = beat.eyeMood.map(b => ({ state: b.eyeState, mood: b.mood, duration: b.duration }));
+        eyeMoodTrack = spliceBeat(eyeMoodTrack, insert, at);
+      }
+    }
+
+    const merged = mergeGestureTracks(eyeMoodTrack, armTrack);
+
+    // Render exactly the unique (mood, eyeState, mainArm, offArm) tuples used —
+    // same caching pattern as renderBlinkClip/renderFartClip, widened to 4 fields.
+    const tupleKey = (b: MergedBlock) => `${b.mood}_${b.state}_${b.mainArm}_${b.offArm}`;
+    const framePaths: Record<string, string> = {};
+    for (const block of merged) {
+      const k = tupleKey(block);
+      if (framePaths[k]) continue;
+      const buf = await composeFrame({
+        monster, mood: block.mood, eyeState: block.state, bgColor,
+        clothing, bottom, cape, wig, mustache, mouthStyle, backgroundImage,
+        mainArm: block.mainArm, offArm: block.offArm, width, height,
+      });
+      const p = path.join(tmpDir, `${k}.png`);
+      fs.writeFileSync(p, buf);
+      framePaths[k] = p;
+    }
+
+    const fwd = (p: string) => p.replace(/\\/g, "/");
+    const lines = ["ffconcat version 1.0"];
+    for (const block of merged) {
+      lines.push(`file '${fwd(framePaths[tupleKey(block)])}'`);
+      lines.push(`duration ${block.duration.toFixed(3)}`);
+    }
+    lines.push(`file '${fwd(framePaths[tupleKey(merged[merged.length - 1])])}'`);
+
+    const listPath = path.join(tmpDir, "concat.txt");
+    fs.writeFileSync(listPath, lines.join("\n"), "utf-8");
+
+    fs.mkdirSync(path.dirname(outputPath), { recursive: true });
+    execSync(
+      [
+        "ffmpeg", "-y",
+        "-f", "concat", "-safe", "0",
+        "-i", `"${listPath}"`,
+        "-vsync", "vfr",
+        "-vf", `fps=${fps},format=yuv420p`,
+        "-c:v", "libx264",
+        "-t", String(durationSec),
+        `"${outputPath}"`,
+      ].join(" "),
+      { stdio: "pipe" },
+    );
+
+    console.log(`✅  ${monster}/${mood} gesture=${gesture} on ${bgColor} → ${path.resolve(outputPath)}`);
+    return outputPath;
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+}
+
+// ----------------------------------------------------------------
 // Brady Bunch grid — 3×3 layout, center cell is a title card
 //
 //   cells[0]  cells[1]  cells[2]
 //   cells[3]  TITLE     cells[4]
 //   cells[5]  cells[6]  cells[7]
 // ----------------------------------------------------------------
+// ----------------------------------------------------------------
+// Shared grid-cell "behavior beat" machinery — used by both renderBradyBunch
+// and renderLineupPan, which render per-OUTPUT-FRAME (not via the ffmpeg
+// concat-list renderGestureClip uses above) so behaviors need their own
+// per-frame override-window sampler. fart, wave, and scratch all resolve to
+// the same flat BeatFrame[] shape before reaching this point — fart via
+// FART_TIMELINE directly (structurally compatible: same fields, mainArm/
+// offArm simply absent), wave/scratch via buildGestureBeat + mergeGestureTracks
+// (reused as-is from the single-clip path above).
+// ----------------------------------------------------------------
+type BeatFrame = { mood: Mood; eyeState: EyeState; fartFrame?: number; mainArm?: FrameOpts["mainArm"]; offArm?: FrameOpts["offArm"]; duration: number };
+const beatTupleKey = (b: BeatFrame) => `${b.mood}_${b.eyeState}_${b.fartFrame ?? "none"}_${b.mainArm ?? "rest"}_${b.offArm ?? "rest"}`;
+
+async function renderCellBeatFrames(
+  cell: GridCell, blocks: BeatFrame[], cellSize: number, tmpDir: string, filePrefix: string,
+): Promise<Record<string, string>> {
+  const cellByKey: Record<string, string> = {};
+  for (const block of blocks) {
+    const k = beatTupleKey(block);
+    if (cellByKey[k]) continue;
+    const buf = await composeFrame({
+      monster: cell.monster, mood: block.mood, eyeState: block.eyeState,
+      bgColor: cell.bgColor ?? "#FFE566", clothing: cell.clothing, bottom: cell.bottom,
+      cape: cell.cape, wig: cell.wig, mustache: cell.mustache, mouthStyle: cell.mouthStyle,
+      fartFrame: block.fartFrame, mainArm: block.mainArm, offArm: block.offArm,
+      width: cellSize, height: cellSize,
+    });
+    const p = path.join(tmpDir, `${filePrefix}_${k}.png`);
+    fs.writeFileSync(p, buf);
+    cellByKey[k] = p;
+  }
+  return cellByKey;
+}
+
+// Finds the PNG path for a moment `localT` into a resolved beat's block list —
+// shared linear-scan sampler (same walk the old fart-only code did inline,
+// now generic over any beat kind).
+function sampleBeatFrame(blocks: BeatFrame[], cellByKey: Record<string, string>, localT: number): string {
+  let acc = 0;
+  for (const block of blocks) {
+    if (localT < acc + block.duration) return cellByKey[beatTupleKey(block)];
+    acc += block.duration;
+  }
+  return cellByKey[beatTupleKey(blocks[blocks.length - 1])];
+}
+
+// Resolves a GridCell's chosen behavior into a flat BeatFrame[] + pre-rendered
+// cellByKey cache. Returns undefined for "eyeRoll" (handled entirely by
+// generateTimeline's forceEyeStateAt — no separate beat needed) or no behavior.
+type CellBeat = { kind: "fart" | "wave" | "scratch"; startSec: number; duration: number; blocks: BeatFrame[]; cellByKey: Record<string, string> };
+async function buildCellBeat(
+  cell: GridCell, cellIndex: number, mood: Mood, loopSec: number, cellSize: number, tmpDir: string,
+): Promise<CellBeat | undefined> {
+  if (cell.behavior === "fart") {
+    const duration = FART_DURATION_SEC;
+    const startSec = cell.behaviorAt ?? Math.max(0.5, (loopSec - duration) / 2);
+    const blocks: BeatFrame[] = FART_TIMELINE;
+    const cellByKey = await renderCellBeatFrames(cell, blocks, cellSize, tmpDir, `c${cellIndex}_fart`);
+    return { kind: "fart", startSec, duration, blocks, cellByKey };
+  }
+  if (cell.behavior === "wave" || cell.behavior === "scratch") {
+    const rng = mulberry32(hashSeed(`grid-gesture-${cellIndex}-${cell.monster}-${cell.behavior}`));
+    const g = buildGestureBeat(cell.behavior, mood, rng);
+    // wave has no eyeMood override — hold a steady open/current-mood face
+    // while the arm animates (grid cells render per-frame from a fully
+    // self-contained beat, same as fart already does, so there's no ambient
+    // timeline to blend with here).
+    const eyeMoodBlocks: Block[] = g.eyeMood
+      ? g.eyeMood.map(b => ({ state: b.eyeState, mood: b.mood, duration: b.duration }))
+      : [{ state: "open", mood, duration: g.duration }];
+    const merged = mergeGestureTracks(eyeMoodBlocks, g.arm);
+    const blocks: BeatFrame[] = merged.map(m => ({ mood: m.mood, eyeState: m.state, mainArm: m.mainArm, offArm: m.offArm, duration: m.duration }));
+    const startSec = cell.behaviorAt ?? Math.max(0.5, (loopSec - g.duration) / 2);
+    const cellByKey = await renderCellBeatFrames(cell, blocks, cellSize, tmpDir, `c${cellIndex}_${cell.behavior}`);
+    return { kind: cell.behavior, startSec, duration: g.duration, blocks, cellByKey };
+  }
+  return undefined;
+}
+
 export interface GridCell {
   monster: Monster;
   mood?: Mood;
@@ -838,7 +1156,7 @@ export interface GridCell {
   mustache?: string;
   mouthStyle?: string;
   /** Behavior beat to play during the main loop. Stagger these across cells for a cascade. */
-  behavior?: "fart" | "eyeRoll";
+  behavior?: "fart" | "eyeRoll" | "wave" | "scratch";
   /** When (seconds into the main loop) the behavior fires. Defaults vary per behavior. */
   behaviorAt?: number;
 }
@@ -924,7 +1242,7 @@ export async function renderBradyBunch(opts: BradyBunchOpts): Promise<string> {
       cell: GridCell;
       cellFrames: Record<string, string>;       // key: `${mood}_${eye}`
       timeline: Block[];                         // for the main loop
-      fart?: { startSec: number; cellByKey: Record<string, string> };
+      beat?: CellBeat;
     };
 
     const renders: CellRender[] = [];
@@ -955,31 +1273,14 @@ export async function renderBradyBunch(opts: BradyBunchOpts): Promise<string> {
 
       // Timeline for the main loop. eyeRoll → forced openUp at behaviorAt.
       const eyeRollAt = cell.behavior === "eyeRoll" ? (cell.behaviorAt ?? loopSec / 2) : undefined;
-      const timeline = generateTimeline(mood, loopSec, seed, { forceEyeRollAt: eyeRollAt });
+      const timeline = generateTimeline(mood, loopSec, seed, { forceEyeStateAt: eyeRollAt });
 
       // Render every (mood, eye) tuple the timeline actually uses.
       for (const block of timeline) await ensureCellFrame(block.mood, block.state);
 
-      let fart: CellRender["fart"] | undefined;
-      if (cell.behavior === "fart") {
-        const startSec = cell.behaviorAt ?? Math.max(0.5, (loopSec - FART_DURATION_SEC) / 2);
-        const cellByKey: Record<string, string> = {};
-        for (const block of FART_TIMELINE) {
-          const k = `${block.mood}_${block.eyeState}_${block.fartFrame ?? "none"}`;
-          if (cellByKey[k]) continue;
-          const buf = await composeFrame({
-            monster: cell.monster, mood: block.mood, eyeState: block.eyeState,
-            bgColor, clothing: cell.clothing, bottom: cell.bottom, cape: cell.cape, wig: cell.wig, mustache: cell.mustache, mouthStyle: cell.mouthStyle,
-            fartFrame: block.fartFrame, width: cellSize, height: cellSize,
-          });
-          const p = path.join(tmpDir, `c${i}_fart_${k}.png`);
-          fs.writeFileSync(p, buf);
-          cellByKey[k] = p;
-        }
-        fart = { startSec, cellByKey };
-      }
+      const beat = await buildCellBeat(cell, i, mood, loopSec, cellSize, tmpDir);
 
-      renders.push({ cell, cellFrames, timeline, fart });
+      renders.push({ cell, cellFrames, timeline, beat });
     }
 
     // ── 2. Title card ──
@@ -1086,22 +1387,12 @@ export async function renderBradyBunch(opts: BradyBunchOpts): Promise<string> {
           continue;
         }
 
-        // Loop phase — apply fart override if applicable
+        // Loop phase — apply behavior-beat override if applicable
         const loopT = t - loopStart;
-        if (r.fart) {
-          const fartLocal = loopT - r.fart.startSec;
-          if (fartLocal >= 0 && fartLocal < FART_DURATION_SEC) {
-            let acc = 0;
-            for (const block of FART_TIMELINE) {
-              if (fartLocal < acc + block.duration) {
-                const k = `${block.mood}_${block.eyeState}_${block.fartFrame ?? "none"}`;
-                layers.push({ input: r.fart.cellByKey[k], left: cellPositions[i].x, top: cellPositions[i].y });
-                break;
-              }
-              acc += block.duration;
-            }
-            continue;
-          }
+        const beatLocal = r.beat ? loopT - r.beat.startSec : -1;
+        if (r.beat && beatLocal >= 0 && beatLocal < r.beat.duration) {
+          layers.push({ input: sampleBeatFrame(r.beat.blocks, r.beat.cellByKey, beatLocal), left: cellPositions[i].x, top: cellPositions[i].y });
+          continue;
         }
 
         const sample = sampleAt(r.timeline, loopT);
@@ -1233,7 +1524,7 @@ export async function renderLineupPan(opts: LineupPanOpts): Promise<string> {
       cell: GridCell;
       cellFrames: Record<string, string>;     // key: `${mood}_${eye}`
       timeline: Block[];
-      fart?: { startSec: number; cellByKey: Record<string, string> };
+      beat?: CellBeat;
     };
     const totalSec = overviewSec * 2 + zoomSec * 2 + panSec;
     const loopSec = totalSec; // each cell's loop runs the full master duration
@@ -1260,30 +1551,13 @@ export async function renderLineupPan(opts: LineupPanOpts): Promise<string> {
       };
 
       const eyeRollAt = cell.behavior === "eyeRoll" ? (cell.behaviorAt ?? loopSec / 2) : undefined;
-      const timeline = generateTimeline(mood, loopSec, seed, { forceEyeRollAt: eyeRollAt });
+      const timeline = generateTimeline(mood, loopSec, seed, { forceEyeStateAt: eyeRollAt });
 
       // Render every (mood, eye) combo the timeline actually uses.
       for (const block of timeline) await ensureCellFrame(block.mood, block.state);
 
-      let fart: CellRender["fart"] | undefined;
-      if (cell.behavior === "fart") {
-        const startSec = cell.behaviorAt ?? Math.max(0.5, (loopSec - FART_DURATION_SEC) / 2);
-        const cellByKey: Record<string, string> = {};
-        for (const block of FART_TIMELINE) {
-          const k = `${block.mood}_${block.eyeState}_${block.fartFrame ?? "none"}`;
-          if (cellByKey[k]) continue;
-          const buf = await composeFrame({
-            monster: cell.monster, mood: block.mood, eyeState: block.eyeState,
-            bgColor: bg, clothing: cell.clothing, bottom: cell.bottom, cape: cell.cape, wig: cell.wig, mustache: cell.mustache, mouthStyle: cell.mouthStyle,
-            fartFrame: block.fartFrame, width: cellSize, height: cellSize,
-          });
-          const p = path.join(tmpDir, `c${i}_fart_${k}.png`);
-          fs.writeFileSync(p, buf);
-          cellByKey[k] = p;
-        }
-        fart = { startSec, cellByKey };
-      }
-      renders.push({ cell, cellFrames, timeline, fart });
+      const beat = await buildCellBeat(cell, i, mood, loopSec, cellSize, tmpDir);
+      renders.push({ cell, cellFrames, timeline, beat });
     }
 
     // 2. Camera math — scale + x offset over time
@@ -1371,22 +1645,9 @@ export async function renderLineupPan(opts: LineupPanOpts): Promise<string> {
 
         // Per-cell frame source
         let framePath: string;
-        if (r.fart) {
-          const fartLocal = t - r.fart.startSec;
-          if (fartLocal >= 0 && fartLocal < FART_DURATION_SEC) {
-            let acc = 0; let chosen = "";
-            for (const block of FART_TIMELINE) {
-              if (fartLocal < acc + block.duration) {
-                chosen = `${block.mood}_${block.eyeState}_${block.fartFrame ?? "none"}`;
-                break;
-              }
-              acc += block.duration;
-            }
-            framePath = r.fart.cellByKey[chosen];
-          } else {
-            const s = sampleAt(r.timeline, t);
-            framePath = r.cellFrames[`${s.mood}_${s.state}`];
-          }
+        const beatLocal = r.beat ? t - r.beat.startSec : -1;
+        if (r.beat && beatLocal >= 0 && beatLocal < r.beat.duration) {
+          framePath = sampleBeatFrame(r.beat.blocks, r.beat.cellByKey, beatLocal);
         } else {
           const s = sampleAt(r.timeline, t);
           framePath = r.cellFrames[`${s.mood}_${s.state}`];

@@ -2,7 +2,7 @@ import { Router } from "express";
 import * as path from "path";
 import * as fs from "fs";
 import { MONSTERS_DIR, OUTPUT_DIR, GOOD_TO_GO_DIR, SCREENSHOTS_DIR, COMPOSED_DIR } from "../config";
-import { BIG_MONSTERS, SMALL_MONSTERS } from "../constants";
+import { BIG_MONSTERS, SMALL_MONSTERS, MONSTER_FOLDER } from "../constants";
 import { compositeLayersToBase64 } from "../utils/composite";
 
 const router = Router();
@@ -16,8 +16,8 @@ router.get("/api/assets", (_req, res) => {
     : [];
   const backgrounds = [...rootBgs, ...folderBgs];
 
-  const monsters = ["frank", "iggs", "murk", "stumbles", "wolf", "wrapps", "biggs", "entsy"]
-    .filter(m => fs.existsSync(path.join(MONSTERS_DIR, `${m}.png`)));
+  const monsters: string[] = [...BIG_MONSTERS, ...SMALL_MONSTERS]
+    .filter(m => fs.existsSync(path.join(MONSTERS_DIR, "Monsters", `${m}.png`)));
 
   if (fs.existsSync(path.join(MONSTERS_DIR, "lab-assistant.png"))) {
     monsters.push("lab-assistant");
@@ -92,12 +92,8 @@ router.get("/api/assets", (_req, res) => {
   const bigMouths   = fs.existsSync(bigMouthsDir)   ? fs.readdirSync(bigMouthsDir).filter(f   => f.endsWith(".png")) : [];
   const smallMouths = fs.existsSync(smallMouthsDir) ? fs.readdirSync(smallMouthsDir).filter(f => f.endsWith(".png")) : [];
 
-  const EYE_FOLDER: Record<string, string> = {
-    frank: "Frank", wolf: "Wolf", murk: "Murk", biggs: "Biggs",
-    stumbles: "Stumbles", iggs: "Iggs", wrapps: "Wrapps", entsy: "Entsy",
-  };
   function loadEyesFor(size: "Big" | "Small", monster: string): string[] {
-    const folder = EYE_FOLDER[monster];
+    const folder = (MONSTER_FOLDER as Record<string, string>)[monster];
     if (!folder) return [];
     const dir = path.join(MONSTERS_DIR, size, "Eyes", folder);
     if (!fs.existsSync(dir)) return [];

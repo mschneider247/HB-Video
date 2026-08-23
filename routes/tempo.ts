@@ -4,36 +4,19 @@ import * as fs from "fs";
 import * as os from "os";
 import { execSync } from "child_process";
 import sharp from "sharp";
-import { MONSTERS_DIR, OUTPUT_DIR } from "../config";
-import { BIG_MONSTERS, SMALL_MONSTERS } from "../constants";
-import { composeFrame, Monster, Mood, EyeState } from "../blink";
+import { OUTPUT_DIR } from "../config";
+import { composeFrame, EyeState } from "../blink";
 import { aspectRatioDims } from "../utils/composite";
+import { mulberry32, pick } from "../utils/rng";
+import { loadAssetPools, pickRandomModel, RandomModel } from "../utils/autoModel";
+import { busyGuard } from "../utils/busyGuard";
 
 const router = Router();
 
-const ALL_MONSTERS: string[] = [...BIG_MONSTERS, ...SMALL_MONSTERS];
-const MOODS: Mood[] = ["happy", "okay", "excited", "sad", "upset"];
-const EYE_STATES_VISUAL: EyeState[] = ["open", "openWide", "partial", "partialLeft", "partialRight"];
-
-const FLAT_COLORS = [
-  "#FFFFFF", "#FFF8E7", "#D0D0D0", "#87CEEB", "#00CC44",
-  "#FFE566", "#FF6B6B", "#3399FF", "#C8A4FF", "#FFB877",
-];
-
-function mulberry32(seed: number): () => number {
-  let s = seed >>> 0;
-  return () => {
-    s = (s + 0x6D2B79F5) | 0;
-    let t = s;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function pick<T>(arr: T[], rng: () => number): T {
-  return arr[Math.floor(rng() * arr.length)];
-}
+// "wink" added alongside the other rare/expressive states — a rapid-cut
+// montage is exactly where a one-frame wink reads as a fun beat rather than
+// going unnoticed the way it would in a slow idle loop.
+const EYE_STATES_VISUAL: EyeState[] = ["open", "openWide", "partial", "partialLeft", "partialRight", "wink"];
 
 function escapeXml(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
@@ -173,31 +156,9 @@ function makeSvgTextBuffer(
   return Buffer.from(svg);
 }
 
-type ClothingBucket = "hat" | "chest" | "pants" | "shoes" | "beard" | "other";
-function clothingBucket(filename: string): ClothingBucket {
-  const base = filename.replace(/^Class\//i, "").replace(/\.png$/i, "");
-  if (/(Beard|Strap)$/i.test(base))                                                       return "beard";
-  if (/(CowboyHat|WizardHat|Hat|Cap|Crown)$/i.test(base))                                return "hat";
-  if (/(Vest|Sash|Tee|Shirt|Tank|Nail)$/i.test(base) || /^pressed/i.test(base))         return "chest";
-  if (/(Pants|Bottoms|Trunks)$/i.test(base))                                             return "pants";
-  if (/(Kicks|Shoes|Boots|Slippas|Rollerblades)$/i.test(base))                          return "shoes";
-  return "other";
-}
+type TempoCombo = RandomModel & { eyeState: EyeState };
 
-interface TempoCombo {
-  monster: Monster;
-  mood: Mood;
-  eyeState: EyeState;
-  bgColor: string;
-  backgroundImage?: string;
-  clothing: string[];
-  cape?: string;
-  wig?: string;
-  bottom?: string;
-  mustache?: string;
-}
-
-router.post("/api/tempo-reel", async (req, res) => {
+router.post("/api/tempo-reel", busyGuard, async (req, res) => {
   const {
     duration: durationIn = 9,
     texts = ["", "", ""],
@@ -227,138 +188,14 @@ router.post("/api/tempo-reel", async (req, res) => {
   const seed = typeof seedIn === "number" ? seedIn : Date.now();
   const rng = mulberry32(seed);
 
-  const validMonsters = ALL_MONSTERS.filter(m =>
-    fs.existsSync(path.join(MONSTERS_DIR, `${m}.png`))
-  ) as Monster[];
-
-  if (validMonsters.length === 0) {
-    res.status(500).json({ error: "No monsters found in " + MONSTERS_DIR });
+  const pools = loadAssetPools();
+  if (pools.validMonsters.length === 0) {
+    res.status(500).json({ error: "No monsters found." });
     return;
   }
 
-  function loadClothing(size: "Big" | "Small"): string[] {
-    const dir = path.join(MONSTERS_DIR, size);
-    if (!fs.existsSync(dir)) return [];
-    return fs.readdirSync(dir).filter(f =>
-      f.endsWith(".png") && !f.endsWith("Bottom.png") && !f.endsWith("Top.png")
-    );
-  }
-  const bigClothing   = loadClothing("Big");
-  const smallClothing = loadClothing("Small");
-
-  // Bucket clothing by slot upfront so makeCombo can fill every slot quickly
-  function bucketClothing(items: string[]): Record<ClothingBucket, string[]> {
-    const b: Record<ClothingBucket, string[]> = { hat: [], chest: [], pants: [], shoes: [], beard: [], other: [] };
-    for (const item of items) b[clothingBucket(item)].push(item);
-    return b;
-  }
-  const bigByBucket   = bucketClothing(bigClothing);
-  const smallByBucket = bucketClothing(smallClothing);
-
-  // Load paired items (capes + wigs) for both sizes
-  function loadPaired(size: "Big" | "Small"): { capes: string[]; wigs: string[] } {
-    const result = { capes: [] as string[], wigs: [] as string[] };
-    const dirs: Array<[string, string]> = [
-      [path.join(MONSTERS_DIR, size, "Paired"), ""],
-      [path.join(MONSTERS_DIR, size, "Class"),  "Class/"],
-    ];
-    for (const [dir, prefix] of dirs) {
-      if (!fs.existsSync(dir)) continue;
-      const files = fs.readdirSync(dir);
-      const tops = new Set(files.filter(f => /Top\.png$/i.test(f)).map(f => f.replace(/Top\.png$/i, "")));
-      const bots = new Set(files.filter(f => /Bottom\.png$/i.test(f)).map(f => f.replace(/Bottom\.png$/i, "")));
-      for (const name of [...tops].filter(n => bots.has(n)).sort()) {
-        const full = prefix + name;
-        if (/Wig$/i.test(name)) result.wigs.push(full);
-        else result.capes.push(full);
-      }
-    }
-    return result;
-  }
-  const { capes: bigCapes, wigs: bigWigs }     = loadPaired("Big");
-  const { capes: smallCapes, wigs: smallWigs } = loadPaired("Small");
-
-  // Load mustaches
-  const MOOD_CAPS = ["Happy", "Sad", "Okay", "Excited", "Upset"];
-  const KNOWN_MUSTACHES = new Set(["founder", "greenStash", "hairy"]);
-  function loadMustaches(size: "Big" | "Small"): string[] {
-    const dir = path.join(MONSTERS_DIR, size, "Mouths");
-    if (!fs.existsSync(dir)) return [];
-    const files = fs.readdirSync(dir).filter(f => f.endsWith(".png"));
-    const prefixes = new Set<string>();
-    for (const f of files) {
-      const name = f.replace(/\.png$/i, "");
-      for (const cap of MOOD_CAPS) {
-        if (name.endsWith(cap) && name.length > cap.length) {
-          prefixes.add(name.slice(0, -cap.length));
-          break;
-        }
-      }
-    }
-    return [...prefixes].filter(p =>
-      KNOWN_MUSTACHES.has(p) && MOOD_CAPS.every(c => files.includes(`${p}${c}.png`))
-    );
-  }
-  const bigMustaches   = loadMustaches("Big");
-  const smallMustaches = loadMustaches("Small");
-
-  // Bottom items (universal accessories)
-  const bottomDir = path.join(MONSTERS_DIR, "Bottom");
-  const bottomItems = fs.existsSync(bottomDir)
-    ? fs.readdirSync(bottomDir).filter(f => f.endsWith(".png"))
-    : [];
-
-  const bgFolder = path.join(MONSTERS_DIR, "Background");
-  const bgImages = fs.existsSync(bgFolder)
-    ? fs.readdirSync(bgFolder).filter(f => f.endsWith(".png")).map(f => "Background/" + f)
-    : [];
-
-  function isBig(m: Monster): boolean {
-    return (BIG_MONSTERS as string[]).includes(m);
-  }
-
   function makeCombo(): TempoCombo {
-    const monster = pick(validMonsters, rng);
-    const mood = pick(MOODS, rng);
-    const eyeState = pick(EYE_STATES_VISUAL, rng);
-    let bgColor = "#1a1a24";
-    let backgroundImage: string | undefined;
-    if (bgMode === "illustrations" && bgImages.length > 0) {
-      backgroundImage = pick(bgImages, rng);
-    } else if (bgMode === "illustrations") {
-      bgColor = pick(FLAT_COLORS, rng); // fallback if no images
-    } else if (bgImages.length > 0 && rng() < 0.3) {
-      backgroundImage = pick(bgImages, rng);
-    } else {
-      bgColor = pick(FLAT_COLORS, rng);
-    }
-
-    const big = isBig(monster);
-    const byBucket = big ? bigByBucket : smallByBucket;
-
-    // Fill every clothing slot that has items — one item per slot
-    const clothing: string[] = [];
-    for (const bucket of ["hat", "chest", "pants", "shoes", "beard", "other"] as ClothingBucket[]) {
-      const items = byBucket[bucket];
-      if (items.length > 0) clothing.push(pick(items, rng));
-    }
-
-    // Cape (70% chance)
-    const capes = big ? bigCapes : smallCapes;
-    const cape = capes.length > 0 && rng() < 0.70 ? pick(capes, rng) : undefined;
-
-    // Wig (60% chance)
-    const wigs = big ? bigWigs : smallWigs;
-    const wig = wigs.length > 0 && rng() < 0.60 ? pick(wigs, rng) : undefined;
-
-    // Bottom item (60% chance)
-    const bottom = bottomItems.length > 0 && rng() < 0.60 ? pick(bottomItems, rng) : undefined;
-
-    // Mustache (50% chance)
-    const mustaches = big ? bigMustaches : smallMustaches;
-    const mustache = mustaches.length > 0 && rng() < 0.50 ? pick(mustaches, rng) : undefined;
-
-    return { monster, mood, eyeState, bgColor, backgroundImage, clothing, cape, wig, bottom, mustache };
+    return { ...pickRandomModel(pools, rng, { bgMode }), eyeState: pick(EYE_STATES_VISUAL, rng) };
   }
 
   const frameDurations = generateTempoSchedule(duration, minInterval);

@@ -3,6 +3,7 @@ import * as path from "path";
 import * as fs from "fs";
 import { execSync } from "child_process";
 import { OUTPUT_DIR, GOOD_TO_GO_DIR, SCREENSHOTS_DIR, COMPOSED_DIR } from "../config";
+import { busyGuard } from "../utils/busyGuard";
 import {
   FFMPEG_PATH,
   probeVideoDimensions, probeVideoDuration,
@@ -13,7 +14,7 @@ import {
 
 const router = Router();
 
-router.post("/api/append-screenshots", async (req, res) => {
+router.post("/api/append-screenshots", busyGuard, async (req, res) => {
   const { file, screenshots, transitionStyle = "punch", mode = "end" } = req.body;
   if (!file || !screenshots?.length) {
     res.status(400).json({ error: "file and screenshots array are required." });
@@ -93,7 +94,7 @@ router.post("/api/append-screenshots", async (req, res) => {
   }
 });
 
-router.post("/api/prepend-intro", async (req, res) => {
+router.post("/api/prepend-intro", busyGuard, async (req, res) => {
   const { file, introFile, introSource, transitionStyle = "ken-burns", introDuration = 4 } = req.body;
   if (!file || !introFile || !introSource) {
     res.status(400).json({ error: "file, introFile, and introSource are required." });
@@ -150,7 +151,7 @@ router.post("/api/prepend-intro", async (req, res) => {
   }
 });
 
-router.post("/api/splice", async (req, res) => {
+router.post("/api/splice", busyGuard, async (req, res) => {
   const { items, aspectRatio = "9:16", transitionSeconds = 0.5 } = req.body as {
     items?: Array<{
       type: "image" | "video";

@@ -3,14 +3,15 @@ import * as path from "path";
 import { OUTPUT_DIR } from "../config";
 import { BIG_MONSTERS, SMALL_MONSTERS } from "../constants";
 import { aspectRatioDims } from "../utils/composite";
-import { renderBlinkClip, renderBradyBunch, renderFartClip, renderLineupPan, GridCell } from "../blink";
+import { renderBlinkClip, renderBradyBunch, renderFartClip, renderLineupPan, renderGestureClip, GridCell } from "../blink";
+import { busyGuard } from "../utils/busyGuard";
 
 const router = Router();
 
-const BLINK_MONSTERS = new Set([...BIG_MONSTERS, ...SMALL_MONSTERS]);
+const BLINK_MONSTERS = new Set<string>([...BIG_MONSTERS, ...SMALL_MONSTERS]);
 const BLINK_MOODS    = new Set(["happy", "okay", "excited", "sad", "upset"]);
 
-router.post("/api/blink", async (req, res) => {
+router.post("/api/blink", busyGuard, async (req, res) => {
   const {
     monster,
     mood = "happy",
@@ -82,7 +83,97 @@ router.post("/api/blink", async (req, res) => {
   }
 });
 
-router.post("/api/blink-grid", async (req, res) => {
+const BLINK_GESTURES = new Set(["wave", "scratch", "none"]);
+
+router.post("/api/blink-gesture", busyGuard, async (req, res) => {
+  const {
+    monster,
+    mood = "happy",
+    bgColor = "#1a1a24",
+    backgroundImage,
+    clothing = [],
+    bottom,
+    cape,
+    wig,
+    mustache,
+    mouthStyle,
+    durationSec = 8,
+    aspectRatio = "1:1",
+    gesture = "none",
+    gestureAt,
+    forceEyeStateAt,
+    forceEyeState,
+    forceEyeStateDur,
+  } = req.body as {
+    monster?: string;
+    mood?: string;
+    bgColor?: string;
+    backgroundImage?: string | null;
+    clothing?: string[];
+    bottom?: string | null;
+    cape?: string | null;
+    wig?: string | null;
+    mustache?: string | null;
+    mouthStyle?: string | null;
+    durationSec?: number;
+    aspectRatio?: string;
+    gesture?: string;
+    gestureAt?: number;
+    forceEyeStateAt?: number;
+    forceEyeState?: string;
+    forceEyeStateDur?: number;
+  };
+
+  if (!monster || !BLINK_MONSTERS.has(monster)) {
+    res.status(400).json({
+      error: `Gesture mode requires one of the 9 standard monsters (got "${monster}"). Lab Assistant is not supported.`,
+    });
+    return;
+  }
+
+  const safeMood = BLINK_MOODS.has(mood) ? mood : "happy";
+  const safeGesture = BLINK_GESTURES.has(gesture) ? gesture : "none";
+  const dur = Math.max(2, Math.min(20, Number(durationSec) || 8));
+  const [w, h] = aspectRatio === "1:1" ? [1080, 1080] : aspectRatioDims(aspectRatio);
+
+  const ts = Date.now();
+  const outputName = `habitbeast_gesture_${monster}_${safeGesture}_${ts}.mp4`;
+  const outputPath = path.join(OUTPUT_DIR, outputName);
+
+  console.log(`\n👋 Rendering gesture clip`);
+  console.log(`   monster=${monster} mood=${safeMood} gesture=${safeGesture} bg=${bgColor} dur=${dur}s ${w}×${h}`);
+
+  try {
+    await renderGestureClip({
+      monster: monster as any,
+      mood: safeMood as any,
+      bgColor,
+      backgroundImage: backgroundImage || undefined,
+      clothing: Array.isArray(clothing) ? clothing : [],
+      bottom: bottom || undefined,
+      cape:   cape   || undefined,
+      wig:    wig    || undefined,
+      mustache:   mustache   || undefined,
+      mouthStyle: mouthStyle || undefined,
+      durationSec: dur,
+      gesture: safeGesture as any,
+      gestureAt: typeof gestureAt === "number" ? gestureAt : undefined,
+      forceEyeStateAt: typeof forceEyeStateAt === "number" ? forceEyeStateAt : undefined,
+      forceEyeState: forceEyeState as any,
+      forceEyeStateDur: typeof forceEyeStateDur === "number" ? forceEyeStateDur : undefined,
+      width: w,
+      height: h,
+      outputPath,
+    });
+    console.log(`✅ Saved: ${outputPath}`);
+    res.json({ success: true, file: outputName });
+  } catch (err: any) {
+    console.error("❌ gesture error:", err.message);
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post("/api/blink-grid", busyGuard, async (req, res) => {
   const {
     cells,
     titleText,
@@ -126,7 +217,7 @@ router.post("/api/blink-grid", async (req, res) => {
     wig:    c.wig    || undefined,
     mustache:   c.mustache   || undefined,
     mouthStyle: c.mouthStyle || undefined,
-    behavior: (c.behavior === "fart" || c.behavior === "eyeRoll") ? c.behavior : undefined,
+    behavior: ["fart", "eyeRoll", "wave", "scratch"].includes(c.behavior) ? c.behavior : undefined,
     behaviorAt: typeof c.behaviorAt === "number" ? c.behaviorAt : undefined,
   }));
 
@@ -155,7 +246,7 @@ router.post("/api/blink-grid", async (req, res) => {
   }
 });
 
-router.post("/api/blink-fart", async (req, res) => {
+router.post("/api/blink-fart", busyGuard, async (req, res) => {
   const {
     monster,
     bgColor = "#1a1a24",
@@ -220,7 +311,7 @@ router.post("/api/blink-fart", async (req, res) => {
   }
 });
 
-router.post("/api/blink-lineup", async (req, res) => {
+router.post("/api/blink-lineup", busyGuard, async (req, res) => {
   const {
     cells,
     width = 1920,
@@ -263,7 +354,7 @@ router.post("/api/blink-lineup", async (req, res) => {
     wig:    c.wig    || undefined,
     mustache:   c.mustache   || undefined,
     mouthStyle: c.mouthStyle || undefined,
-    behavior: (c.behavior === "fart" || c.behavior === "eyeRoll") ? c.behavior : undefined,
+    behavior: ["fart", "eyeRoll", "wave", "scratch"].includes(c.behavior) ? c.behavior : undefined,
     behaviorAt: typeof c.behaviorAt === "number" ? c.behaviorAt : undefined,
   }));
 
