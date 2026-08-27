@@ -165,20 +165,22 @@ router.post("/api/tempo-reel", busyGuard, async (req, res) => {
     aspectRatio = "9:16",
     tempoLevel: tempoLevelIn = 3,
     seed: seedIn,
-    bgMode = "mixed",
   } = req.body as {
     duration?: number;
     texts?: string[];
     aspectRatio?: string;
     tempoLevel?: number;
     seed?: number;
-    bgMode?: "mixed" | "illustrations";
   };
 
-  // Map tempoLevel 1-5 → how fast the reel gets at the end
-  const TEMPO_MIN_INTERVALS: Record<number, number> = { 1: 0.25, 2: 0.12, 3: 0.05, 4: 0.03, 5: 0.018 };
+  // Map tempoLevel 1-5 → how fast the reel gets at the end. Raised across the
+  // board — the old floor (down to 0.018s = ~55 cuts/sec at level 5, 0.05s =
+  // 20/sec even at the "default" level 3) flashed by too fast to register
+  // individual monsters. These still ramp up over the reel, just to a pace
+  // that's still watchable at the end instead of a strobe.
+  const TEMPO_MIN_INTERVALS: Record<number, number> = { 1: 0.60, 2: 0.40, 3: 0.25, 4: 0.16, 5: 0.10 };
   const tempoLevel = Math.max(1, Math.min(5, Math.round(Number(tempoLevelIn))));
-  const minInterval = TEMPO_MIN_INTERVALS[tempoLevel] ?? 0.05;
+  const minInterval = TEMPO_MIN_INTERVALS[tempoLevel] ?? 0.25;
 
   const duration = Math.max(7, Math.min(11, Number(durationIn)));
   const fps = 24;
@@ -195,7 +197,7 @@ router.post("/api/tempo-reel", busyGuard, async (req, res) => {
   }
 
   function makeCombo(): TempoCombo {
-    return { ...pickRandomModel(pools, rng, { bgMode }), eyeState: pick(EYE_STATES_VISUAL, rng) };
+    return { ...pickRandomModel(pools, rng), eyeState: pick(EYE_STATES_VISUAL, rng) };
   }
 
   const frameDurations = generateTempoSchedule(duration, minInterval);
@@ -223,6 +225,8 @@ router.post("/api/tempo-reel", busyGuard, async (req, res) => {
         cape: combo.cape,
         wig: combo.wig,
         bottom: combo.bottom,
+        base: combo.base,
+        mainHand: combo.mainHand,
         mustache: combo.mustache,
         width,
         height,

@@ -332,6 +332,7 @@ function renderResultScreen(root) {
 
 async function runGenerate() {
   const isReroll = state.screen === "result";
+  const previousFile = isReroll ? state.resultFile : null;
   const failScreen = state.videoType === "walkthrough" ? "media" : "copy";
   state.screen = "generating";
   state.error = null;
@@ -356,6 +357,11 @@ async function runGenerate() {
     state.resultSeed = resp.seed ?? null;
     state.actionError = null;
     state.screen = "result";
+    if (previousFile) {
+      // The user chose not to keep the pre-reroll render — clean it up so it
+      // doesn't sit forever in Generated/ with no way to approve or discard it.
+      Api.reject(previousFile).catch(() => {});
+    }
   } catch (err) {
     if (isReroll) { state.actionError = err.message; state.screen = "result"; }
     else { state.error = err.message; state.screen = failScreen; }

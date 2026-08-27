@@ -1,17 +1,25 @@
-// Static (non-animated) text overlay — the "add some copy" step shared by
-// Character Spotlight, Squad Grid, and App Walkthrough. Deliberately simpler
-// than Fast Montage's animated multi-style text system (utils/tempo.ts's
-// getTextPos/makeSvgTextBuffer): those punchy entrances/exits earn their
-// complexity in a rapid-cut montage, but a persistent lower-third-style
-// caption reads better — and is far simpler to build — for the calmer,
-// longer-held formats here. Shares the stroked Impact-font look for visual
-// consistency across all four video types.
+// Animated text overlay — headline pops in and out, then subtext pops in and
+// out, then the CTA pops in and stays. Mirrors Fast Montage's own text
+// animation (routes/tempo.ts's getTextPos/makeSvgTextBuffer, kept as a
+// separate copy rather than a shared import — Montage bakes text directly
+// into its per-frame combo-rendering loop while this module works as a
+// standalone post-process on an already-rendered video, so the two have
+// different callers and this stays deliberately independent to avoid any
+// risk of the two behaviors drifting into each other while iterating).
+//
+// Implementation: extract the input video to a PNG per frame, composite the
+// currently-active text (if any) via sharp+SVG using the same position/
+// easing math Montage uses, re-encode. Slower than a single ffmpeg overlay
+// filter, but keeps the animation math in plain TS instead of fragile ffmpeg
+// expression strings, and reuses a pattern already proven out in Montage/
+// Squad Grid's own per-frame rendering.
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { execSync } from "child_process";
 import sharp from "sharp";
-import { FFMPEG_PATH } from "./ffmpeg";
+import { FFMPEG_PATH, probeVideoDuration } from "./ffmpeg";
+import { pick } from "./rng";
 
 export interface OverlayTexts {
   headline?: string;
@@ -24,28 +32,147 @@ function escapeXml(s: string): string {
           .replace(/"/g, "&quot;").replace(/'/g, "&apos;");
 }
 
-function textLine(text: string, y: number, fontSize: number, width: number, color = "#FFFFFF"): string {
-  const strokeW = Math.max(3, Math.round(fontSize * 0.09));
-  return `<text x="${width / 2}" y="${y}" font-family="Impact, Arial Black, sans-serif"
-    font-size="${fontSize}" font-weight="900" fill="${color}" stroke="black"
-    stroke-width="${strokeW}" paint-order="stroke" text-anchor="middle" dominant-baseline="central"
-  >${escapeXml(text)}</text>`;
+const TEXT_COLORS = ["#FFE566", "#FF6B6B", "#4ADE80", "#38BDF8", "#F472B6", "#FB923C", "#FFFFFF", "#E879F9"];
+
+function easeOutBack(t: number): number {
+  const tc = Math.max(0, Math.min(1, t));
+  const c1 = 1.70158, c3 = c1 + 1;
+  return 1 + c3 * Math.pow(tc - 1, 3) + c1 * Math.pow(tc - 1, 2);
+}
+function easeIn(t: number): number {
+  return Math.pow(Math.max(0, Math.min(1, t)), 3);
 }
 
-function buildOverlaySvg(texts: OverlayTexts, width: number, height: number): Buffer {
-  const lines: string[] = [];
-  if (texts.headline) lines.push(textLine(texts.headline, height * 0.14, Math.round(width * 0.11), width, "#FFE566"));
-  if (texts.subtext)  lines.push(textLine(texts.subtext,  height * 0.14 + width * 0.075, Math.round(width * 0.05), width, "#FFFFFF"));
-  if (texts.cta)      lines.push(textLine(texts.cta,      height * 0.88, Math.round(width * 0.095), width, "#4ADE80"));
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${lines.join("")}</svg>`;
+// Styles 1/2/4/5 pop in, hold, and exit; style 3 pops in from the bottom-left
+// and stays (used for whichever text is last in the sequence).
+function getTextPos(
+  text: string, style: number, localT: number,
+  totalDur: number, W: number, H: number, fontSize: number,
+): { x: number; y: number } {
+  const estW = text.length * fontSize * 0.58;
+  const inDur = 0.24;
+  const outDur = 0.22;
+  const holdEnd = totalDur - outDur;
+  const clamp = (v: number) => Math.max(0, Math.min(1, v));
+
+  if (style === 1) {
+    const cy = Math.round(H * 0.32);
+    let cx: number;
+    if (localT < inDur) cx = W + estW - (W + estW - W / 2) * easeOutBack(clamp(localT / inDur));
+    else if (localT < holdEnd) cx = W / 2;
+    else cx = W / 2 - (W + estW) * easeIn(clamp((localT - holdEnd) / outDur));
+    return { x: Math.round(cx), y: cy };
+  } else if (style === 2) {
+    const cx = Math.round(W / 2);
+    let cy: number;
+    if (localT < inDur) cy = -(fontSize + 10) + (H * 0.45 + fontSize + 10) * easeOutBack(clamp(localT / inDur));
+    else if (localT < holdEnd) cy = H * 0.45;
+    else cy = H * 0.45 + (H + fontSize + 10) * easeIn(clamp((localT - holdEnd) / outDur));
+    return { x: cx, y: Math.round(cy) };
+  } else if (style === 3) {
+    const targetX = W / 2, targetY = H * 0.70;
+    if (localT < inDur) {
+      const p = easeOutBack(clamp(localT / inDur));
+      return {
+        x: Math.round(-estW + (targetX + estW) * p),
+        y: Math.round(H + fontSize + 20 - (H + fontSize + 20 - targetY) * p),
+      };
+    }
+    return { x: Math.round(targetX), y: Math.round(targetY) };
+  } else if (style === 4) {
+    const cy = Math.round(H * 0.32);
+    let cx: number;
+    if (localT < inDur) cx = -(estW) + (W / 2 + estW) * easeOutBack(clamp(localT / inDur));
+    else if (localT < holdEnd) cx = W / 2;
+    else cx = W / 2 + (W + estW) * easeIn(clamp((localT - holdEnd) / outDur));
+    return { x: Math.round(cx), y: cy };
+  } else {
+    const targetX = W / 2, targetY = H * 0.42;
+    let cx: number, cy: number;
+    if (localT < inDur) {
+      const p = easeOutBack(clamp(localT / inDur));
+      cx = W + estW - (W + estW - targetX) * p;
+      cy = -(fontSize + 10) + (targetY + fontSize + 10) * p;
+    } else if (localT < holdEnd) {
+      cx = targetX; cy = targetY;
+    } else {
+      const p = easeIn(clamp((localT - holdEnd) / outDur));
+      cx = targetX; cy = targetY + (H + fontSize) * p;
+    }
+    return { x: Math.round(cx), y: Math.round(cy) };
+  }
+}
+
+function makeSvgTextBuffer(
+  text: string, style: number, localT: number, totalDur: number,
+  W: number, H: number, fontSize: number, color: string, angle: number,
+): Buffer {
+  const { x, y } = getTextPos(text, style, localT, totalDur, W, H, fontSize);
+  const strokeW = Math.max(3, Math.round(fontSize * 0.08));
+  const transform = angle !== 0 ? `transform="rotate(${angle}, ${x}, ${y})"` : "";
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">
+    <text x="${x}" y="${y}"
+      font-family="Impact, Arial Black, sans-serif"
+      font-size="${fontSize}" font-weight="900"
+      fill="${color}" stroke="black" stroke-width="${strokeW}"
+      paint-order="stroke" text-anchor="middle" dominant-baseline="central"
+      ${transform}
+    >${escapeXml(text)}</text>
+  </svg>`;
   return Buffer.from(svg);
 }
 
-/** Burns headline/subtext/cta onto the whole clip as a static overlay (present
- *  for the full duration, no animation). No-ops (copies through) if all three
- *  are empty. `width`/`height` must match the input video's actual dimensions. */
+interface TextBeat { text: string; style: number; startT: number; dur: number; color: string; angle: number; fontSize: number; }
+
+// Lays out whichever of headline/subtext/cta are non-empty back to back:
+// each earlier one pops in, holds, and exits; the LAST one present pops in
+// and stays for the remainder of the clip (matches Fast Montage's own
+// 3rd-slot convention, applied to however many texts actually exist here —
+// e.g. headline+cta with no subtext just runs those two in sequence, with no
+// dead gap where the missing subtext would have been).
+function buildSequentialBeats(texts: OverlayTexts, totalDur: number, width: number, rng: () => number): TextBeat[] {
+  const entries = [texts.headline, texts.subtext, texts.cta]
+    .map(t => (t ?? "").trim())
+    .filter(t => t.length > 0);
+  if (entries.length === 0) return [];
+
+  const colorPool = [...TEXT_COLORS];
+  const colors: string[] = [];
+  for (let i = 0; i < entries.length; i++) {
+    const remaining = colorPool.filter(c => !colors.includes(c));
+    colors.push(pick(remaining.length > 0 ? remaining : colorPool, rng));
+  }
+  const transientStyles = [1, 2, 4, 5];
+  const usedStyles: number[] = [];
+
+  const startPad = Math.min(1.0, totalDur * 0.08);
+  const gap = 0.15;
+  const nonFinalDur = Math.min(2.2, Math.max(1.2, totalDur * 0.22));
+
+  const beats: TextBeat[] = [];
+  let t = startPad;
+  entries.forEach((text, i) => {
+    const isLast = i === entries.length - 1;
+    const styleChoices = transientStyles.filter(s => !usedStyles.includes(s));
+    const style = isLast ? 3 : pick(styleChoices.length > 0 ? styleChoices : transientStyles, rng);
+    usedStyles.push(style);
+    const angle = isLast ? Math.floor(rng() * 8) - 4 : (i % 2 === 0 ? Math.floor(rng() * 14) - 7 : -(Math.floor(rng() * 14) - 7));
+    const fontSize = Math.round(width * (isLast ? 0.135 : 0.105));
+    const dur = isLast ? Math.max(0.6, totalDur - t) : Math.min(nonFinalDur, totalDur - t - gap);
+    beats.push({ text, style, startT: t, dur: Math.max(0.6, dur), color: colors[i], angle, fontSize });
+    t += dur + (isLast ? 0 : gap);
+  });
+  return beats;
+}
+
+/** Burns headline/subtext/cta onto the clip as a sequential animated overlay
+ *  — headline pops in/out, then subtext pops in/out, then the CTA pops in
+ *  and stays. No-ops (copies through) if all three are empty. `width`/
+ *  `height` must match the input video's actual dimensions; `rng` drives the
+ *  color/angle/style variation the same way the rest of a generation does. */
 export async function burnTextOverlay(
   inputPath: string, outputPath: string, texts: OverlayTexts, width: number, height: number,
+  rng: () => number,
 ): Promise<void> {
   const hasText = !!(texts.headline?.trim() || texts.subtext?.trim() || texts.cta?.trim());
   if (!hasText) {
@@ -54,17 +181,42 @@ export async function burnTextOverlay(
   }
   if (!FFMPEG_PATH) throw new Error("ffmpeg not found — cannot burn text overlay.");
 
-  const svgBuf = buildOverlaySvg(texts, width, height);
-  const pngBuf = await sharp(svgBuf).png().toBuffer();
-  const tmpPng = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "textoverlay-")), "overlay.png");
-  fs.writeFileSync(tmpPng, pngBuf);
+  const totalDur = probeVideoDuration(inputPath);
+  const fps = 24;
+  const beats = buildSequentialBeats(texts, totalDur, width, rng);
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "textoverlay-"));
+  const framesDir = path.join(tmpDir, "frames");
+  fs.mkdirSync(framesDir, { recursive: true });
 
   try {
-    const cmd = `"${FFMPEG_PATH}" -i "${inputPath}" -i "${tmpPng}" -filter_complex "overlay=0:0" -c:v libx264 -crf 18 -pix_fmt yuv420p -r 30 -an "${outputPath}" -y`;
+    execSync(
+      `"${FFMPEG_PATH}" -i "${inputPath}" -vf "fps=${fps}" "${path.join(framesDir, "in_%05d.png")}"`,
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    const inputFrames = fs.readdirSync(framesDir).filter(f => f.startsWith("in_")).sort();
+
+    for (let i = 0; i < inputFrames.length; i++) {
+      const ft = i / fps;
+      const active = beats.filter(b => ft >= b.startT && ft < b.startT + b.dur);
+      const srcPath = path.join(framesDir, inputFrames[i]);
+      const outPath = path.join(framesDir, `out_${String(i).padStart(5, "0")}.png`);
+      if (active.length === 0) {
+        fs.renameSync(srcPath, outPath);
+      } else {
+        const overlays = await Promise.all(active.map(async b => ({
+          input: await sharp(makeSvgTextBuffer(b.text, b.style, ft - b.startT, b.dur, width, height, b.fontSize, b.color, b.angle)).png().toBuffer(),
+        })));
+        const buf = await sharp(srcPath).composite(overlays).png().toBuffer();
+        fs.writeFileSync(outPath, buf);
+      }
+    }
+
+    const cmd = `"${FFMPEG_PATH}" -y -framerate ${fps} -i "${path.join(framesDir, "out_%05d.png")}" -c:v libx264 -crf 18 -pix_fmt yuv420p -r ${fps} -an "${outputPath}"`;
     execSync(cmd, { stdio: ["ignore", "pipe", "pipe"] });
   } catch (err: any) {
     throw new Error(err.stderr?.toString("utf8") || err.message);
   } finally {
-    try { fs.rmSync(path.dirname(tmpPng), { recursive: true, force: true }); } catch { /* ignore */ }
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
   }
 }

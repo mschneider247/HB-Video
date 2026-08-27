@@ -7,6 +7,12 @@
 // pickRandomModel() is a pure function called as many times as needed
 // (once for Character Spotlight, 8x for Squad Grid, many times for the
 // Fast Montage's rapid-cut combos).
+//
+// Clothing slot assignment (which item goes in which bucket) comes from
+// utils/clothingSlots.ts — the real app's authoritative mapping, also used
+// by blink.ts's composeFrame for z-order placement, so both modules agree on
+// what every item actually is instead of maintaining two guesses that could
+// disagree with each other.
 // ----------------------------------------------------------------
 import * as fs from "fs";
 import * as path from "path";
@@ -14,24 +20,21 @@ import { MONSTERS_DIR } from "../config";
 import { BIG_MONSTERS, SMALL_MONSTERS, type Monster } from "../constants";
 import type { Mood } from "../blink";
 import { pick } from "./rng";
+import { type ClothingSlot as ClothingBucket, slotFor } from "./clothingSlots";
 
 export const MOODS: Mood[] = ["happy", "okay", "excited", "sad", "upset"];
 
-const FLAT_COLORS = [
-  "#FFFFFF", "#FFF8E7", "#D0D0D0", "#87CEEB", "#00CC44",
-  "#FFE566", "#FF6B6B", "#3399FF", "#C8A4FF", "#FFB877",
-];
-
-type ClothingBucket = "hat" | "chest" | "pants" | "shoes" | "beard" | "other";
-function clothingBucket(filename: string): ClothingBucket {
-  const base = filename.replace(/^Class\//i, "").replace(/\.png$/i, "");
-  if (/(Beard|Strap)$/i.test(base))                                             return "beard";
-  if (/(CowboyHat|WizardHat|Hat|Cap|Crown)$/i.test(base))                      return "hat";
-  if (/(Vest|Sash|Tee|Shirt|Tank|Nail)$/i.test(base) || /^pressed/i.test(base)) return "chest";
-  if (/(Pants|Bottoms|Trunks)$/i.test(base))                                    return "pants";
-  if (/(Kicks|Shoes|Boots|Slippas|Rollerblades)$/i.test(base))                 return "shoes";
-  return "other";
-}
+// Probability a given slot is filled at all. Chest/pants stay likely so
+// monsters look properly dressed rather than bare; hat/beard/rollerblade are
+// true accents. Shoes only get rolled when rollerblades didn't win (see
+// pickRandomModel) — rollerblades already cover the feet, and a monster on
+// rollerblades wouldn't also be riding a skateboard, so picking them skips
+// both the shoes slot AND the bottom (ride-on) item entirely.
+const SLOT_CHANCE: Record<ClothingBucket, number> = {
+  hat: 0.50, chest: 0.85, pants: 0.85, shoes: 0.65, rollerblade: 0.25, beard: 0.25,
+};
+const BASE_CHANCE = 0.70;     // skin-color recolor overlay (Base/ folder)
+const MAIN_HAND_CHANCE = 0.90; // held item
 
 export interface AssetPools {
   validMonsters: Monster[];
@@ -40,6 +43,8 @@ export interface AssetPools {
   bigCapes: string[];   smallCapes: string[];
   bigWigs: string[];    smallWigs: string[];
   bigMustaches: string[]; smallMustaches: string[];
+  bigBase: string[];    smallBase: string[];
+  bigMainHand: string[]; smallMainHand: string[];
   bottomItems: string[];
   bgImages: string[];
 }
@@ -61,8 +66,15 @@ export function loadAssetPools(): AssetPools {
     return fs.readdirSync(dir).filter(f => f.endsWith(".png") && !f.endsWith("Bottom.png") && !f.endsWith("Top.png"));
   }
   function bucketClothing(items: string[]): Record<ClothingBucket, string[]> {
-    const b: Record<ClothingBucket, string[]> = { hat: [], chest: [], pants: [], shoes: [], beard: [], other: [] };
-    for (const item of items) b[clothingBucket(item)].push(item);
+    const b: Record<ClothingBucket, string[]> = { hat: [], chest: [], pants: [], shoes: [], rollerblade: [], beard: [] };
+    for (const item of items) {
+      const slot = slotFor(item);
+      if (slot) b[slot].push(item);
+      // Items with no known slot (shouldn't happen for the current asset
+      // set — every file matches CLOTHING_CATALOG) are skipped rather than
+      // dumped in a guessed bucket, so a future unrecognized file just
+      // doesn't get worn instead of silently miscategorized.
+    }
     return b;
   }
   const bigByBucket   = bucketClothing(loadClothing("Big"));
@@ -111,6 +123,15 @@ export function loadAssetPools(): AssetPools {
   const bigMustaches   = loadMustaches("Big");
   const smallMustaches = loadMustaches("Small");
 
+  function loadFolder(size: "Big" | "Small", sub: string): string[] {
+    const dir = path.join(MONSTERS_DIR, size, sub);
+    return fs.existsSync(dir) ? fs.readdirSync(dir).filter(f => f.endsWith(".png")) : [];
+  }
+  const bigBase   = loadFolder("Big", "Base");
+  const smallBase = loadFolder("Small", "Base");
+  const bigMainHand   = loadFolder("Big", "Main");
+  const smallMainHand = loadFolder("Small", "Main");
+
   const bottomDir = path.join(MONSTERS_DIR, "Bottom");
   const bottomItems = fs.existsSync(bottomDir) ? fs.readdirSync(bottomDir).filter(f => f.endsWith(".png")) : [];
 
@@ -119,7 +140,10 @@ export function loadAssetPools(): AssetPools {
     ? fs.readdirSync(bgFolder).filter(f => f.endsWith(".png")).map(f => "Background/" + f)
     : [];
 
-  return { validMonsters, bigByBucket, smallByBucket, bigCapes, smallCapes, bigWigs, smallWigs, bigMustaches, smallMustaches, bottomItems, bgImages };
+  return {
+    validMonsters, bigByBucket, smallByBucket, bigCapes, smallCapes, bigWigs, smallWigs,
+    bigMustaches, smallMustaches, bigBase, smallBase, bigMainHand, smallMainHand, bottomItems, bgImages,
+  };
 }
 
 export interface RandomModel {
@@ -132,42 +156,50 @@ export interface RandomModel {
   wig?: string;
   bottom?: string;
   mustache?: string;
+  base?: string;
+  mainHand?: string;
 }
 
-/** Pure — picks a random monster + outfit from already-loaded pools.
- *  bgMode mirrors Tempo Reel's existing option: "illustrations" always
- *  prefers a background image (falling back to a flat color only when none
- *  exist); "mixed" (default) uses an illustration 30% of the time. */
+/** Pure — picks a random monster + outfit from already-loaded pools. Always
+ *  prefers one of the illustrated backgrounds over a flat color when any
+ *  exist — flat colors are only a fallback for a missing/empty Background/
+ *  folder. */
 export function pickRandomModel(
   pools: AssetPools, rng: () => number,
-  opts: { monsterPool?: Monster[]; bgMode?: "mixed" | "illustrations" } = {},
+  opts: { monsterPool?: Monster[] } = {},
 ): RandomModel {
   const monsterPool = opts.monsterPool ?? pools.validMonsters;
-  const bgMode = opts.bgMode ?? "mixed";
 
   const monster = pick(monsterPool, rng);
   const mood = pick(MOODS, rng);
 
   let bgColor = "#1a1a24";
   let backgroundImage: string | undefined;
-  if (bgMode === "illustrations" && pools.bgImages.length > 0) {
-    backgroundImage = pick(pools.bgImages, rng);
-  } else if (bgMode === "illustrations") {
-    bgColor = pick(FLAT_COLORS, rng); // fallback if no images
-  } else if (pools.bgImages.length > 0 && rng() < 0.3) {
+  if (pools.bgImages.length > 0) {
     backgroundImage = pick(pools.bgImages, rng);
   } else {
-    bgColor = pick(FLAT_COLORS, rng);
+    bgColor = pick(["#87CEEB", "#00CC44", "#3399FF", "#FFB877", "#C8A4FF"], rng);
   }
 
   const big = isBig(monster);
   const byBucket = big ? pools.bigByBucket : pools.smallByBucket;
 
-  // Fill every clothing slot that has items — one item per slot.
+  // Feet are mutually exclusive: rollerblades win outright when rolled (they
+  // already cover the feet, and a monster wearing them wouldn't also be
+  // riding a skateboard — see the `bottom` pick below), otherwise fall back
+  // to a normal shoes roll.
   const clothing: string[] = [];
-  for (const bucket of ["hat", "chest", "pants", "shoes", "beard", "other"] as ClothingBucket[]) {
+  let wearingRollerblades = false;
+  const rollerblades = byBucket.rollerblade;
+  if (rollerblades.length > 0 && rng() < SLOT_CHANCE.rollerblade) {
+    clothing.push(pick(rollerblades, rng));
+    wearingRollerblades = true;
+  } else if (byBucket.shoes.length > 0 && rng() < SLOT_CHANCE.shoes) {
+    clothing.push(pick(byBucket.shoes, rng));
+  }
+  for (const bucket of ["hat", "chest", "pants", "beard"] as ClothingBucket[]) {
     const items = byBucket[bucket];
-    if (items.length > 0) clothing.push(pick(items, rng));
+    if (items.length > 0 && rng() < SLOT_CHANCE[bucket]) clothing.push(pick(items, rng));
   }
 
   const capes = big ? pools.bigCapes : pools.smallCapes;
@@ -176,22 +208,20 @@ export function pickRandomModel(
   const wigs = big ? pools.bigWigs : pools.smallWigs;
   const wig = wigs.length > 0 && rng() < 0.60 ? pick(wigs, rng) : undefined;
 
-  const bottom = pools.bottomItems.length > 0 && rng() < 0.60 ? pick(pools.bottomItems, rng) : undefined;
+  // Skateboard/hoverboard-type ride-on item — skipped if already on rollerblades.
+  const bottom = !wearingRollerblades && pools.bottomItems.length > 0 && rng() < 0.60
+    ? pick(pools.bottomItems, rng) : undefined;
 
   const mustaches = big ? pools.bigMustaches : pools.smallMustaches;
   const mustache = mustaches.length > 0 && rng() < 0.50 ? pick(mustaches, rng) : undefined;
 
-  return { monster, mood, bgColor, backgroundImage, clothing, cape, wig, bottom, mustache };
-}
+  const baseOptions = big ? pools.bigBase : pools.smallBase;
+  const base = baseOptions.length > 0 && rng() < BASE_CHANCE
+    ? pick(baseOptions, rng).replace(/\.png$/i, "") : undefined;
 
-export type Gesture = "wave" | "scratch" | "fart" | "none";
+  const mainHandOptions = big ? pools.bigMainHand : pools.smallMainHand;
+  const mainHand = mainHandOptions.length > 0 && rng() < MAIN_HAND_CHANCE
+    ? pick(mainHandOptions, rng).replace(/\.png$/i, "") : undefined;
 
-/** Weighted so fart — which alone takes up most of a short clip — comes up
- *  less often than the others. */
-export function pickRandomGesture(rng: () => number): Gesture {
-  const r = rng();
-  if (r < 0.30) return "wave";
-  if (r < 0.60) return "scratch";
-  if (r < 0.75) return "fart";
-  return "none";
+  return { monster, mood, bgColor, backgroundImage, clothing, cape, wig, bottom, mustache, base, mainHand };
 }

@@ -25,3 +25,13 @@ export function hashSeed(s: string): number {
 export function pick<T>(arr: T[], rng: () => number): T {
   return arr[Math.floor(rng() * arr.length)];
 }
+
+/** Fisher-Yates, seeded. Returns a new array — does not mutate `arr`. */
+export function shuffle<T>(arr: T[], rng: () => number): T[] {
+  const out = [...arr];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}

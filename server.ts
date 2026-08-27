@@ -22,6 +22,7 @@ for (const dir of [OUTPUT_DIR, GOOD_TO_GO_DIR, SCREENSHOTS_DIR, COMPOSED_DIR, CL
 }
 
 // Static asset serving
+app.use(express.static(path.join(__dirname, "public"))); // index.html, style.css, api.js, app.js
 app.use("/assets",      express.static(MONSTERS_DIR));
 app.use("/videos",      express.static(OUTPUT_DIR, {
   setHeaders: (res, filePath) => {
@@ -48,9 +49,6 @@ app.use(blinkRouter);
 app.use(tempoRouter);
 app.use(generateRouter);
 app.use(uploadRouter);
-
-// UI
-app.get("/", (_req, res) => res.sendFile(path.join(__dirname, "public", "index.html")));
 
 app.listen(PORT, () => {
   console.log(`HB-Video running at http://localhost:${PORT}`);

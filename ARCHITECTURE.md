@@ -22,7 +22,10 @@ A TypeScript/Node.js toolchain for generating monster fight videos for **HabitBe
 | Secrets | `.env` (API keys) |
 | Build output | `dist/` (CommonJS) |
 
-> **Note:** The original Google Veo 2 integration (`generate.ts`, polling logic in `server.ts`) is effectively dead weight — Veo 2 has been deprecated and was prohibitively expensive (~$0.35/sec). It should be removed in a cleanup pass. The local sprite-based blink system (`blink.ts`) and the Express server's compositing/ffmpeg pipeline remain valid.
+> **Note:** The original Google Veo 2 integration has been fully removed —
+> `generate.ts` no longer exists in this repo. `blink.ts`'s header comments
+> still reference Veo 2 by way of explaining *why* the local sprite renderer
+> exists instead; that's documentation, not dead code.
 
 ---
 
@@ -30,57 +33,76 @@ A TypeScript/Node.js toolchain for generating monster fight videos for **HabitBe
 
 | File | Purpose |
 |------|---------|
-| `server.ts` | Central Express API (~3,600 lines). 17 endpoints: compositing, filtering, splicing, approval workflow, cost tracking. Some endpoints still call removed Veo 2 — need audit. |
-| `generate.ts` | **Deprecated.** Was CLI for Veo 2 fight generation. To be removed. |
-| `blink.ts` | Local sprite-swap blink animation system (~1,800 lines). Renders monster blink loops via ffmpeg without any AI API. Keep. |
-| `generation-log.json` | Historical API cost log from Veo 2 era. Archive only. |
+| `server.ts` | Thin Express bootstrap (~65 lines) — static file serving, directory setup, mounts the routers below. |
+| `routes/*.ts` | The actual API surface, split by concern: `assets.ts` (asset discovery, screenshots, approve/reject), `blink.ts` (single-clip render modes), `tempo.ts` (Fast Montage), `generate.ts` (the quick-start wizard's Spotlight/Grid/Walkthrough endpoints), `upload.ts` (screenshot/clip uploads), `video.ts` (splice/filter/transition utilities). |
+| `blink.ts` | The render engine. `composeFrame` does per-frame PNG layer compositing; `generateTimeline` drives the mood/blink state machine; `renderBlinkClip`/`renderFartClip`/`renderGestureClip`/`renderBradyBunch`/`renderLineupPan` are the render modes. No AI API involved — pure sprite compositing + ffmpeg. |
+| `utils/autoModel.ts` | The auto-random model builder shared by all four quick-start video types — picks a monster + full outfit from the asset folders given a seeded RNG. |
+| `utils/rng.ts` | Shared seeded PRNG (mulberry32) + hashing/picking helpers. |
+| `utils/textOverlay.ts` | Static (non-animated) headline/subtext/CTA burn-in, shared by Spotlight/Grid/Walkthrough. |
+| `utils/busyGuard.ts` | Single-render-at-a-time guard — most render paths shell out to ffmpeg via blocking `execSync`, so a second concurrent request would otherwise wedge the whole server rather than queue. |
+| `constants.ts` | Single source of truth for the monster roster (`BIG_MONSTERS`/`SMALL_MONSTERS`) and the per-monster asset-folder name map. |
+| `public/` | The frontend — a small wizard (`index.html` shell + `app.js` state/flow + `api.js` fetch wrappers + `style.css`), not a build step. |
 | `memory/projects/habitbeast.md` | HabitBeast game mechanics, monster roster, prompt engineering notes. |
 
 ---
 
-## Local Animation Pipeline (What Still Works)
+## Local Animation Pipeline
 
 ```
-Eye state sprites (open/partial/closed per monster)
+Eye state sprites (open/partial/closed/wink, per monster)
+  + Arm sprites (rest/fist main arm; rest/scratch/wave off arm — separate
+    layer, always rendered behind the body)
         ↓
-  Blink state machine (ported from HabitBeast React app)
+  Blink + gesture state machine (ported from HabitBeast's MonsterAvatar.tsx)
         ↓
   ffmpeg composite → looping MP4
 ```
 
 **Asset compositing path:**
 ```
-PNG layers (background + monster clothing/accessories)
+PNG layers (background + arms + monster body + clothing/accessories)
         ↓
   sharp composite → rendered frame
         ↓
-  ffmpeg: prepend intro card + apply filter + append end card
+  ffmpeg: concat frames / prepend intro / apply filter / append end card
         ↓
   Approve → GoodToGo/
 ```
+
+**Quick-start wizard** (`public/`, `routes/generate.ts`, `utils/autoModel.ts`):
+pick a video type (Character Spotlight, Fast Montage, Squad Grid, App
+Walkthrough) → optional headline/subtext/CTA → optional screenshots/clips
+(App Walkthrough only) → Generate. Monster, outfit, gesture, background, and
+(for App Walkthrough) zoom style/filter/transition are all auto-randomized
+server-side from a seed — no manual per-layer picking. Reroll re-runs with a
+fresh seed; Approve/Discard are the first working path this tool has had to
+`GoodToGo/`.
 
 ---
 
 ## Monster Roster
 
-6 base monsters: **Frank, Iggs, Murk, Stumbles, Wrapps, Brady**. Each has:
-- Multiple eye states (open, partial, closed)
-- Configurable clothing, capes, mouths, mustaches
+9 monsters, defined once in `constants.ts`: **Frank, Wolf, Murk, Biggs**
+(big) and **Stumbles, Iggs, Wrapps, Entsy, Jimothy** (small). Each has:
+- 8 eye states (open, openWide, partial, partialLeft, partialRight, closed,
+  openUp, wink)
+- Independent main-arm (rest/fist) and off-arm (rest/scratch1-2/wave1-2)
+  layers — the body art itself has no arms baked in
+- Configurable clothing, capes, wigs, mouths, mustaches
 - Big vs. small size groups (affects compositing math)
 
-Monster image assets live at `../habitBeastMonsters` (sibling directory).
+Monster image assets live in `../habitBeast/public` (sibling repo) —
+specifically `Monsters/`, `Big/`, `Small/`, `Bottom/`, `Background/`, `Fart/`.
 
 ---
 
 ## Known Redundancy & Tech Debt
 
-- Monster constants (names, folders, sizes) duplicated across all 3 TS files — needs `constants.ts`
-- PNG layer compositing logic duplicated in `generate.ts` and `server.ts`
-- No TypeScript interfaces for API request/response bodies (heavy use of `any`)
-- `generation-log.json` grows unbounded — archive it
-- Hard path to `../habitBeast/public` — breaks if HabitBeast repo isn't co-located
-- `dist/` build artifacts tracked in repo (should be `.gitignore`d)
+- No TypeScript interfaces for some API request/response bodies (still heavy
+  use of `any` at the Express boundary in a few routes)
 - `.env` with plaintext API key — confirm `.gitignore` entry
+- `dist/` build artifacts tracked in repo (should be `.gitignore`d) — not
+  addressed in the quick-start wizard rebuild, still open
 
 ---
 
@@ -133,9 +155,11 @@ HabitBeast app (Android)
 
 ## Immediate Cleanup (Before Unity Work Starts)
 
-1. Delete `generate.ts` (Veo 2 — deprecated)
-2. Audit `server.ts` — remove all Veo 2 endpoint handlers
-3. Extract `constants.ts` — monster roster, folder names, size groups
-4. Add `.gitignore` entries: `dist/`, `.env`, `node_modules/`
-5. Archive old test videos out of root folder
-6. Archive `generation-log.json` (historical only)
+Done as part of the quick-start wizard rebuild: `generate.ts` removed,
+`server.ts` reduced to a thin bootstrap over `routes/*.ts`, `constants.ts`
+extracted as the single source of truth for the monster roster.
+
+Still open:
+1. Add `.gitignore` entries: `dist/`, `.env`, `node_modules/`
+2. Archive old test videos out of root folder
+3. Archive `generation-log.json` (historical only)

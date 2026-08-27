@@ -8,8 +8,8 @@ import * as path from "path";
 import * as fs from "fs";
 import { execSync } from "child_process";
 import { OUTPUT_DIR, SCREENSHOTS_DIR, CLIPS_DIR } from "../config";
-import { mulberry32, pick } from "../utils/rng";
-import { loadAssetPools, pickRandomModel, pickRandomGesture } from "../utils/autoModel";
+import { mulberry32, pick, shuffle } from "../utils/rng";
+import { loadAssetPools, pickRandomModel } from "../utils/autoModel";
 import { busyGuard } from "../utils/busyGuard";
 import { aspectRatioDims } from "../utils/composite";
 import {
@@ -19,7 +19,7 @@ import {
   TransitionKind, concatClipsWithTransitions,
 } from "../utils/ffmpeg";
 import { burnTextOverlay, OverlayTexts } from "../utils/textOverlay";
-import { renderGestureClip, renderFartClip, renderBradyBunch, GridCell } from "../blink";
+import { renderGestureClip, renderBradyBunch, GridCell, GestureKind } from "../blink";
 
 const router = Router();
 
@@ -31,6 +31,12 @@ function dimsFor(aspectRatio: string): [number, number] {
 // ----------------------------------------------------------------
 // Character Spotlight
 // ----------------------------------------------------------------
+// Every spotlight now chains all five animation beats — wave, fart, scratch,
+// eye-roll, wink — back to back in a random order, each at half its normal
+// length (see GestureKind / gestureChain in blink.ts) so all of them fit
+// comfortably in one clip instead of picking just one.
+const ALL_GESTURE_KINDS: GestureKind[] = ["wave", "fart", "scratch", "eyeRoll", "wink"];
+
 router.post("/api/generate/spotlight", busyGuard, async (req, res) => {
   const {
     texts = {},
@@ -49,41 +55,25 @@ router.post("/api/generate/spotlight", busyGuard, async (req, res) => {
     return;
   }
   const model = pickRandomModel(pools, rng);
-  const gesture = pickRandomGesture(rng);
-  // Wink is independent of gesture, but only rolled for "none" — layering it
-  // onto an already-choreographed wave/scratch/fart risks a timing collision
-  // for no real payoff.
-  const wantsWink = gesture === "none" && rng() < 0.35;
-  const durationSec = gesture === "scratch" ? 9 : 7;
+  const gestureChain = shuffle(ALL_GESTURE_KINDS, rng);
 
   const ts = Date.now();
   const rawPath = path.join(OUTPUT_DIR, `_raw_spotlight_${ts}.mp4`);
-  const outputName = `habitbeast_spotlight_${model.monster}_${gesture}_${ts}.mp4`;
+  const outputName = `habitbeast_spotlight_${model.monster}_${ts}.mp4`;
   const outputPath = path.join(OUTPUT_DIR, outputName);
 
   console.log(`\n✨ Rendering Character Spotlight`);
-  console.log(`   monster=${model.monster} mood=${model.mood} gesture=${gesture} seed=${seed}`);
+  console.log(`   monster=${model.monster} mood=${model.mood} chain=[${gestureChain.join(",")}] seed=${seed}`);
 
   try {
-    if (gesture === "fart") {
-      await renderFartClip({
-        monster: model.monster, bgColor: model.bgColor, backgroundImage: model.backgroundImage,
-        clothing: model.clothing, bottom: model.bottom, cape: model.cape, wig: model.wig, mustache: model.mustache,
-        preRollSec: 0.5, postRollSec: 0.5, width: w, height: h, outputPath: rawPath,
-      });
-    } else {
-      await renderGestureClip({
-        monster: model.monster, mood: model.mood, bgColor: model.bgColor, backgroundImage: model.backgroundImage,
-        clothing: model.clothing, bottom: model.bottom, cape: model.cape, wig: model.wig, mustache: model.mustache,
-        durationSec, seed, gesture,
-        forceEyeStateAt: wantsWink ? durationSec * (0.3 + rng() * 0.4) : undefined,
-        forceEyeState: wantsWink ? "wink" : undefined,
-        forceEyeStateDur: wantsWink ? 1.0 : undefined,
-        width: w, height: h, outputPath: rawPath,
-      });
-    }
+    await renderGestureClip({
+      monster: model.monster, mood: model.mood, bgColor: model.bgColor, backgroundImage: model.backgroundImage,
+      clothing: model.clothing, bottom: model.bottom, base: model.base, mainHand: model.mainHand, cape: model.cape, wig: model.wig, mustache: model.mustache,
+      seed, gestureChain,
+      width: w, height: h, outputPath: rawPath,
+    });
 
-    await burnTextOverlay(rawPath, outputPath, texts, w, h);
+    await burnTextOverlay(rawPath, outputPath, texts, w, h, rng);
     if (rawPath !== outputPath) { try { fs.unlinkSync(rawPath); } catch { /* ignore */ } }
 
     console.log(`✅ Saved: ${outputPath}`);
@@ -103,11 +93,7 @@ router.post("/api/generate/spotlight", busyGuard, async (req, res) => {
 // so this mirrors the same shape: 2-3 cells get a behavior, at most one fart.
 function assignGridBehaviors(rng: () => number, loopSec: number): Array<Pick<GridCell, "behavior" | "behaviorAt">> {
   const out: Array<Pick<GridCell, "behavior" | "behaviorAt">> = Array.from({ length: 8 }, () => ({}));
-  const indices = [0, 1, 2, 3, 4, 5, 6, 7];
-  for (let i = indices.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [indices[i], indices[j]] = [indices[j], indices[i]];
-  }
+  const indices = shuffle([0, 1, 2, 3, 4, 5, 6, 7], rng);
   const count = 2 + Math.floor(rng() * 2); // 2 or 3 animated cells
   const spacing = (loopSec - 2.5) / count;
   let usedFart = false;
@@ -142,8 +128,8 @@ router.post("/api/generate/grid", busyGuard, async (req, res) => {
   const cells: GridCell[] = Array.from({ length: 8 }, (_, i) => {
     const model = pickRandomModel(pools, rng);
     return {
-      monster: model.monster, mood: model.mood, bgColor: model.bgColor,
-      clothing: model.clothing, bottom: model.bottom, cape: model.cape, wig: model.wig, mustache: model.mustache,
+      monster: model.monster, mood: model.mood, bgColor: model.bgColor, backgroundImage: model.backgroundImage,
+      clothing: model.clothing, bottom: model.bottom, base: model.base, mainHand: model.mainHand, cape: model.cape, wig: model.wig, mustache: model.mustache,
       ...behaviors[i],
     };
   });
@@ -222,7 +208,7 @@ router.post("/api/generate/walkthrough", busyGuard, async (req, res) => {
       console.log(`👋 Walkthrough intro bumper: ${model.monster}`);
       await renderGestureClip({
         monster: model.monster, mood: model.mood, bgColor: model.bgColor, backgroundImage: model.backgroundImage,
-        clothing: model.clothing, bottom: model.bottom, cape: model.cape, wig: model.wig, mustache: model.mustache,
+        clothing: model.clothing, bottom: model.bottom, base: model.base, mainHand: model.mainHand, cape: model.cape, wig: model.wig, mustache: model.mustache,
         durationSec: introDur, gesture: "wave", width: vW, height: vH, outputPath: introPath,
       });
       tempClips.push(introPath);
@@ -289,7 +275,7 @@ router.post("/api/generate/walkthrough", busyGuard, async (req, res) => {
       console.log(`👋 Walkthrough outro bumper: ${model.monster}`);
       await renderGestureClip({
         monster: model.monster, mood: model.mood, bgColor: model.bgColor, backgroundImage: model.backgroundImage,
-        clothing: model.clothing, bottom: model.bottom, cape: model.cape, wig: model.wig, mustache: model.mustache,
+        clothing: model.clothing, bottom: model.bottom, base: model.base, mainHand: model.mainHand, cape: model.cape, wig: model.wig, mustache: model.mustache,
         durationSec: outroDur, gesture: "none",
         forceEyeStateAt: 1.0, forceEyeState: "wink", forceEyeStateDur: 1.0,
         width: vW, height: vH, outputPath: outroPath,
@@ -313,7 +299,7 @@ router.post("/api/generate/walkthrough", busyGuard, async (req, res) => {
 
     const outputName = `habitbeast_walkthrough_${ts}.mp4`;
     const outputPath = path.join(OUTPUT_DIR, outputName);
-    await burnTextOverlay(rawPath, outputPath, texts, vW, vH);
+    await burnTextOverlay(rawPath, outputPath, texts, vW, vH, rng);
 
     console.log(`✅ Saved: ${outputPath}`);
     res.json({ success: true, file: outputName, seed });

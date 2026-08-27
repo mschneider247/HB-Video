@@ -22,6 +22,7 @@ import * as path from "path";
 import { execSync } from "child_process";
 import sharp from "sharp";
 import { mulberry32, hashSeed } from "./utils/rng";
+import { slotFor } from "./utils/clothingSlots";
 
 // ----------------------------------------------------------------
 // Constants — monster taxonomy now lives in constants.ts (single source of
@@ -374,6 +375,15 @@ export interface FrameOpts {
   backgroundImage?: string;
   clothing?: string[];     // filenames in {Big|Small}/, e.g. "redCowboyHat.png"
   bottom?: string;         // filename in Bottom/
+  /** Skin-color recolor overlay id (no extension), e.g. "tan" / "midnight".
+   *  Pulls {size}/Base/<id>.png — renders directly above the body, below clothing. */
+  base?: string;
+  /** Held item id (no extension), e.g. "club" / "sunflower". Pulls
+   *  {size}/Main/<id>.png — renders behind both arms so a fist reads as
+   *  gripping it. Equipping one forces mainArm to "fist" regardless of the
+   *  mainArm field below (mirrors the source app: holding an item means a
+   *  constant grip, not an idle open hand). */
+  mainHand?: string;
   /** Cape name (no suffix), e.g. "blackCape". Pulls Paired/<cape>Bottom.png +
    *  Paired/<cape>Top.png from the size-matched folder. Bottom layers behind
    *  the monster body, Top renders above the eyes (alongside other clothing). */
@@ -432,6 +442,11 @@ const offArmPath = (size: "Big" | "Small", monster: Monster, pose: NonNullable<F
 const mainArmPath = (size: "Big" | "Small", monster: Monster, pose: NonNullable<FrameOpts["mainArm"]>) =>
   path.join(MONSTERS_DIR, size, "Arms", ARM_FOLDER[monster], pose === "rest" ? "main.png" : "mainFist.png");
 
+// Skin-color recolor overlay — flat per-size files (not per-monster), e.g.
+// {size}/Base/tan.png. Held item — also flat per-size, e.g. {size}/Main/club.png.
+const basePath = (size: "Big" | "Small", base: string) => path.join(MONSTERS_DIR, size, "Base", `${base}.png`);
+const mainHandPath = (size: "Big" | "Small", item: string) => path.join(MONSTERS_DIR, size, "Main", `${item}.png`);
+
 // Mood-aware overlay paths. As of the recent HabitBeast consolidation, both
 // mustaches and lip styles live in {size}/Mouths/ — each style ships 5 mood
 // variants like prettyHappy.png, founderSad.png, etc. The default (unstyled)
@@ -444,28 +459,27 @@ const mouthPath = (size: "Big" | "Small", mood: Mood, mouthStyle?: string) => {
 const mustachePath = (size: "Big" | "Small", style: string, mood: Mood) =>
   path.join(MONSTERS_DIR, size, "Mouths", `${style}${capMood(mood)}.png`);
 
-// Beards live alongside regular clothing in {size}/<name>Beard.png. We detect
-// them by filename so the caller can keep using clothing: string[] without a
-// separate field — and so the renderer can place them at the right z-depth.
-const isBeardFile = (f: string) => /Beard\.png$/i.test(f);
-
-// Bucket clothing by slot so composeFrame can place each at the right z-depth.
-// Same suffix conventions as server.ts's clothingSlot helper.
+// Bucket clothing by slot so composeFrame can place each at the right
+// z-depth. Slot data comes from utils/clothingSlots.ts (the real app's
+// authoritative mapping) — shared with utils/autoModel.ts's item picker so
+// both agree on what every item is. Rollerblades render at the same z-depth
+// as shoes (the two are never both present — see autoModel's mutual
+// exclusion); "other" is a defensive fallback for a filename the shared
+// table doesn't recognize, rendered at the topmost tier so it's still
+// visible rather than silently dropped.
 type ClothingBucket = "hat" | "chest" | "pants" | "shoes" | "beard" | "other";
 function clothingBucket(filename: string): ClothingBucket {
-  // Strip Class/ subfolder prefix before matching
-  const base = filename.replace(/^Class\//i, "").replace(/\.png$/i, "");
-  if (/(Beard|Strap)$/i.test(base))                                return "beard";
-  if (/(CowboyHat|WizardHat|Hat|Cap|Crown)$/i.test(base))         return "hat";
-  if (/(Vest|Sash|Tee|Shirt|Tank|Nail)$/i.test(base) || /^pressed/i.test(base)) return "chest";
-  if (/(Pants|Bottoms|Trunks)$/i.test(base))                      return "pants";
-  if (/(Kicks|Shoes|Boots|Slippas|Rollerblades)$/i.test(base))    return "shoes";
-  return "other";
+  const slot = slotFor(filename);
+  if (slot === "rollerblade") return "shoes";
+  return slot ?? "other";
 }
 
 export async function composeFrame(opts: FrameOpts): Promise<Buffer> {
-  const { monster, mood, eyeState, bgColor, backgroundImage, clothing = [], bottom, cape, wig, mustache, mouthStyle, fartFrame, offArm, mainArm, width, height } = opts;
+  const { monster, mood, eyeState, bgColor, backgroundImage, clothing = [], bottom, base, mainHand, cape, wig, mustache, mouthStyle, fartFrame, offArm, width, height } = opts;
   const size = sizeFor(monster);
+  // Holding an item means a constant grip — forces the main arm to "fist"
+  // regardless of whatever the caller passed, mirroring the source app.
+  const mainArm = mainHand ? "fist" : (opts.mainArm ?? "rest");
 
   // Bucket clothing so each piece lands at the right z-depth. Pants/shoes/chest
   // are body-region items that should sit UNDER face accessories (beard, cape
@@ -475,7 +489,8 @@ export async function composeFrame(opts: FrameOpts): Promise<Buffer> {
 
   // Layer order (bottom → top), mirroring MonsterAvatar.tsx:
   //
-  //   fart cloud → cape bottom → bottom slot → off arm → main arm → monster body
+  //   fart cloud → cape bottom → bottom slot → held item → off arm → main arm
+  //     → monster body → base recolor
   //     → pants → shoes → chest                       (body-region clothing)
   //     → mouth (default or styled) → mustache → eyes   (face stack)
   //     → cape top → beard → hat → other              (above-face accessories)
@@ -483,16 +498,19 @@ export async function composeFrame(opts: FrameOpts): Promise<Buffer> {
   // Beard sits ABOVE cape top so beards drape over the cape collar. Hats still
   // render on top so cowboy hats / caps cover the head cleanly. Arms sit
   // directly behind the body (verified: body art has no arms baked in) —
-  // same relative order the live app uses (off arm, then main arm, both
-  // behind the body).
+  // same relative order the live app uses (held item, then off arm, then
+  // main arm, all behind the body — the held item sits behind the arms so a
+  // fist reads as gripping it).
   const layers: string[] = [];
   if (fartFrame !== undefined) layers.push(fartFramePath(fartFrame));
   if (cape)   layers.push(capeBottomPath(size, cape));
   if (wig)    layers.push(wigBottomPath(size, wig));
   if (bottom) layers.push(path.join(MONSTERS_DIR, "Bottom", bottom));
+  if (mainHand) layers.push(mainHandPath(size, mainHand));
   layers.push(offArmPath(size, monster, offArm ?? "rest"));
-  layers.push(mainArmPath(size, monster, mainArm ?? "rest"));
+  layers.push(mainArmPath(size, monster, mainArm));
   layers.push(path.join(MONSTERS_DIR, "Monsters", `${monster}.png`));
+  if (base) layers.push(basePath(size, base));
   for (const c of byBucket.pants) layers.push(path.join(MONSTERS_DIR, size, c));
   for (const c of byBucket.shoes) layers.push(path.join(MONSTERS_DIR, size, c));
   for (const c of byBucket.chest) layers.push(path.join(MONSTERS_DIR, size, c));
@@ -572,6 +590,8 @@ export interface BlinkClipOpts {
   bgColor?: string;        // default: "#FFE566" (warm yellow)
   clothing?: string[];
   bottom?: string;
+  base?: string;           // e.g. "tan" — skin-color recolor overlay, {size}/Base/<id>.png
+  mainHand?: string;       // e.g. "club" — held item, {size}/Main/<id>.png; forces mainArm to "fist"
   cape?: string;           // e.g. "blackCape" — pairs Top + Bottom from {size}/Paired/
   wig?: string;            // e.g. "elvisWig" — independent paired wig layer
   mustache?: string;       // e.g. "founder" / "greenStash" / "hairy" — mood-driven overlay
@@ -598,6 +618,8 @@ export async function renderBlinkClip(opts: BlinkClipOpts): Promise<string> {
     bgColor = "#FFE566",
     clothing,
     bottom,
+    base,
+    mainHand,
     cape,
     wig,
     mustache,
@@ -632,7 +654,7 @@ export async function renderBlinkClip(opts: BlinkClipOpts): Promise<string> {
       if (framePaths[k]) continue;
       const buf = await composeFrame({
         monster, mood: block.mood, eyeState: block.state, bgColor,
-        clothing, bottom, cape, wig, mustache, mouthStyle, backgroundImage, width, height,
+        clothing, bottom, base, mainHand, cape, wig, mustache, mouthStyle, backgroundImage, width, height,
       });
       const p = path.join(tmpDir, `${k}.png`);
       fs.writeFileSync(p, buf);
@@ -728,6 +750,8 @@ export interface FartClipOpts {
   bgColor?: string;        // default: "#FFE566"
   clothing?: string[];
   bottom?: string;
+  base?: string;
+  mainHand?: string;
   cape?: string;
   wig?: string;
   mustache?: string;
@@ -753,6 +777,8 @@ export async function renderFartClip(opts: FartClipOpts): Promise<string> {
     bgColor = "#FFE566",
     clothing,
     bottom,
+    base,
+    mainHand,
     cape,
     wig,
     mustache,
@@ -787,7 +813,7 @@ export async function renderFartClip(opts: FartClipOpts): Promise<string> {
       if (cache[key]) continue;
       const buf = await composeFrame({
         monster, mood: block.mood, eyeState: block.eyeState, bgColor,
-        clothing, bottom, cape, wig, mustache, mouthStyle, backgroundImage, fartFrame: block.fartFrame, width, height,
+        clothing, bottom, base, mainHand, cape, wig, mustache, mouthStyle, backgroundImage, fartFrame: block.fartFrame, width, height,
       });
       const p = path.join(tmpDir, `${key}.png`);
       fs.writeFileSync(p, buf);
@@ -845,9 +871,17 @@ export async function renderFartClip(opts: FartClipOpts): Promise<string> {
 // ----------------------------------------------------------------
 const GESTURE_FRAME_SEC = 0.26; // 260ms — MonsterAvatar.tsx's GESTURE_FRAME_MS
 
-type ArmPose  = { mainArm: NonNullable<FrameOpts["mainArm"]>; offArm: NonNullable<FrameOpts["offArm"]> };
+// fartFrame rides along on the arm track (never active at the same time as a
+// real arm pose within a chain, so one combined tuple is simpler than a third
+// parallel track) — lets a halved fart beat sit in the same chain as wave/
+// scratch/eyeRoll/wink (see buildChainBeat / GestureClipOpts.gestureChain).
+type ArmPose  = { mainArm: NonNullable<FrameOpts["mainArm"]>; offArm: NonNullable<FrameOpts["offArm"]>; fartFrame?: number };
 type ArmBlock = ArmPose & { duration: number };
 type EyeMoodBlock = { eyeState: EyeState; mood: Mood; duration: number };
+
+function scaleBlocks<T extends { duration: number }>(blocks: T[], factor: number): T[] {
+  return blocks.map(b => ({ ...b, duration: b.duration * factor }));
+}
 
 interface GestureBeat {
   duration: number;
@@ -893,6 +927,44 @@ function buildGestureBeat(gesture: "wave" | "scratch", baseMood: Mood, rng: () =
   };
 }
 
+// ----------------------------------------------------------------
+// Beat chains — plays several beats back to back in one clip (e.g. "wave,
+// then fart, then scratch, then eye-roll, then wink"), each at HALF its
+// normal duration so all five fit in a reasonable clip length. Every beat
+// resolves to the same GestureBeat shape as buildGestureBeat above, so the
+// same splice/merge machinery handles both a single full-length gesture and
+// a chain of halved ones.
+// ----------------------------------------------------------------
+export type GestureKind = "wave" | "scratch" | "fart" | "eyeRoll" | "wink";
+
+function buildChainBeat(kind: GestureKind, mood: Mood, rng: () => number): GestureBeat {
+  if (kind === "wave" || kind === "scratch") {
+    const full = buildGestureBeat(kind, mood, rng);
+    return { duration: full.duration * 0.5, eyeMood: full.eyeMood && scaleBlocks(full.eyeMood, 0.5), arm: scaleBlocks(full.arm, 0.5) };
+  }
+  if (kind === "fart") {
+    // Half-speed pass over the same choreography renderFartClip uses
+    // (FART_TIMELINE, defined below) — carries fartFrame on the arm track
+    // (arms stay at rest throughout; nothing else in a chain needs the fart
+    // cloud's slot).
+    const scaled = scaleBlocks(FART_TIMELINE, 0.5);
+    return {
+      duration: scaled.reduce((s, b) => s + b.duration, 0),
+      eyeMood: scaled.map(b => ({ eyeState: b.eyeState, mood: b.mood, duration: b.duration })),
+      arm: scaled.map(b => ({ mainArm: "rest", offArm: "rest", fartFrame: b.fartFrame, duration: b.duration })),
+    };
+  }
+  // eyeRoll / wink — a bare forced eye-state hold, halved. No arm involvement.
+  const state: EyeState = kind === "eyeRoll" ? "openUp" : "wink";
+  const fullDur = kind === "eyeRoll" ? 1.4 : 1.0;
+  const duration = fullDur * 0.5;
+  return {
+    duration,
+    eyeMood: [{ eyeState: state, mood, duration }],
+    arm: [{ mainArm: "rest", offArm: "rest", duration }],
+  };
+}
+
 // Slices `blocks` so a cut window [at, at+dur) falls exactly on block edges,
 // splitting any block that straddles a cut point. Generic over both the
 // (mood, eyeState) track and the (mainArm, offArm) track — only `duration`
@@ -924,7 +996,7 @@ function spliceBeat<T extends { duration: number }>(base: T[], insert: T[], at: 
 // each holding a stable (mood, eyeState, mainArm, offArm) tuple — the shape
 // the concat-list renderer (same pattern as renderBlinkClip/renderFartClip)
 // needs. Splits at the union of both tracks' boundary timestamps.
-type MergedBlock = { mood: Mood; state: EyeState; mainArm: ArmPose["mainArm"]; offArm: ArmPose["offArm"]; duration: number };
+type MergedBlock = { mood: Mood; state: EyeState; mainArm: ArmPose["mainArm"]; offArm: ArmPose["offArm"]; fartFrame?: number; duration: number };
 function mergeGestureTracks(eyeMood: Block[], arm: ArmBlock[]): MergedBlock[] {
   const boundaries = new Set<number>([0]);
   let t = 0;
@@ -949,17 +1021,26 @@ function mergeGestureTracks(eyeMood: Block[], arm: ArmBlock[]): MergedBlock[] {
     if (duration <= 1e-6) continue;
     const eb = sampleAt(eyeMood, segStart);
     const ab = sampleAt(arm, segStart);
-    merged.push({ mood: eb.mood, state: eb.state, mainArm: ab.mainArm, offArm: ab.offArm, duration });
+    merged.push({ mood: eb.mood, state: eb.state, mainArm: ab.mainArm, offArm: ab.offArm, fartFrame: ab.fartFrame, duration });
   }
   return merged;
 }
 
 export interface GestureClipOpts extends BlinkClipOpts {
   /** Which gesture to splice into the idle loop. "none" (default) plays the
-   *  plain idle loop — same as renderBlinkClip, just via the merged-track path. */
+   *  plain idle loop — same as renderBlinkClip, just via the merged-track path.
+   *  Ignored when `gestureChain` is set. */
   gesture?: "wave" | "scratch" | "none";
-  /** Absolute time (sec) the gesture starts. Default: centered in the clip. */
+  /** Absolute time (sec) the gesture starts. Default: centered in the clip.
+   *  Ignored when `gestureChain` is set. */
   gestureAt?: number;
+  /** Plays several beats back to back, each at half its normal duration, so
+   *  all of them fit in one clip (e.g. wave -> fart -> scratch -> eyeRoll ->
+   *  wink). When set, `durationSec` is ignored — the clip's length is
+   *  computed as leadInSec + the chain's total halved duration + tailOutSec. */
+  gestureChain?: GestureKind[];
+  gestureChainLeadInSec?: number;  // default: 0.4
+  gestureChainTailOutSec?: number; // default: 0.4
 }
 
 export async function renderGestureClip(opts: GestureClipOpts): Promise<string> {
@@ -969,6 +1050,8 @@ export async function renderGestureClip(opts: GestureClipOpts): Promise<string> 
     bgColor = "#FFE566",
     clothing,
     bottom,
+    base,
+    mainHand,
     cape,
     wig,
     mustache,
@@ -981,6 +1064,9 @@ export async function renderGestureClip(opts: GestureClipOpts): Promise<string> 
     seed = `${monster}-${mood}-${bgColor}-${durationSec}`,
     gesture = "none",
     gestureAt,
+    gestureChain,
+    gestureChainLeadInSec = 0.4,
+    gestureChainTailOutSec = 0.4,
     forceEyeStateAt,
     forceEyeState,
     forceEyeStateDur,
@@ -994,32 +1080,63 @@ export async function renderGestureClip(opts: GestureClipOpts): Promise<string> 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `gesture-${monster}-`));
 
   try {
-    let eyeMoodTrack: Block[] = generateTimeline(mood, durationSec, seedNum, { forceEyeStateAt, forceEyeState, forceEyeStateDur });
-    let armTrack: ArmBlock[] = [{ mainArm: "rest", offArm: "rest", duration: durationSec }];
+    let effectiveDurationSec = durationSec;
+    let eyeMoodTrack: Block[];
+    let armTrack: ArmBlock[];
 
-    if (gesture !== "none") {
-      const beat = buildGestureBeat(gesture, mood, rng);
-      const at = gestureAt ?? Math.max(0, Math.min(durationSec - beat.duration, (durationSec - beat.duration) / 2));
-      armTrack = spliceBeat(armTrack, beat.arm, at);
-      if (beat.eyeMood) {
-        const insert: Block[] = beat.eyeMood.map(b => ({ state: b.eyeState, mood: b.mood, duration: b.duration }));
-        eyeMoodTrack = spliceBeat(eyeMoodTrack, insert, at);
+    if (gestureChain && gestureChain.length > 0) {
+      const beats = gestureChain.map(kind => buildChainBeat(kind, mood, rng));
+      const chainTotal = beats.reduce((s, b) => s + b.duration, 0);
+      effectiveDurationSec = gestureChainLeadInSec + chainTotal + gestureChainTailOutSec;
+
+      eyeMoodTrack = generateTimeline(mood, effectiveDurationSec, seedNum, { forceEyeStateAt, forceEyeState, forceEyeStateDur });
+      armTrack = [{ mainArm: "rest", offArm: "rest", duration: effectiveDurationSec }];
+
+      let offset = gestureChainLeadInSec;
+      for (const beat of beats) {
+        armTrack = spliceBeat(armTrack, beat.arm, offset);
+        if (beat.eyeMood) {
+          const insert: Block[] = beat.eyeMood.map(b => ({ state: b.eyeState, mood: b.mood, duration: b.duration }));
+          eyeMoodTrack = spliceBeat(eyeMoodTrack, insert, offset);
+        }
+        offset += beat.duration;
+      }
+    } else {
+      eyeMoodTrack = generateTimeline(mood, durationSec, seedNum, { forceEyeStateAt, forceEyeState, forceEyeStateDur });
+      armTrack = [{ mainArm: "rest", offArm: "rest", duration: durationSec }];
+
+      if (gesture !== "none") {
+        const beat = buildGestureBeat(gesture, mood, rng);
+        const at = gestureAt ?? Math.max(0, Math.min(durationSec - beat.duration, (durationSec - beat.duration) / 2));
+        armTrack = spliceBeat(armTrack, beat.arm, at);
+        if (beat.eyeMood) {
+          const insert: Block[] = beat.eyeMood.map(b => ({ state: b.eyeState, mood: b.mood, duration: b.duration }));
+          eyeMoodTrack = spliceBeat(eyeMoodTrack, insert, at);
+        }
       }
     }
 
     const merged = mergeGestureTracks(eyeMoodTrack, armTrack);
+    if (process.env.HBV_DEBUG_CHAIN) {
+      let t = 0;
+      for (const b of merged) {
+        console.log(`  [${t.toFixed(2)}-${(t + b.duration).toFixed(2)}] state=${b.state} mood=${b.mood} mainArm=${b.mainArm} offArm=${b.offArm} fart=${b.fartFrame ?? "-"}`);
+        t += b.duration;
+      }
+    }
 
-    // Render exactly the unique (mood, eyeState, mainArm, offArm) tuples used —
-    // same caching pattern as renderBlinkClip/renderFartClip, widened to 4 fields.
-    const tupleKey = (b: MergedBlock) => `${b.mood}_${b.state}_${b.mainArm}_${b.offArm}`;
+    // Render exactly the unique (mood, eyeState, mainArm, offArm, fartFrame)
+    // tuples used — same caching pattern as renderBlinkClip/renderFartClip,
+    // widened to 5 fields.
+    const tupleKey = (b: MergedBlock) => `${b.mood}_${b.state}_${b.mainArm}_${b.offArm}_${b.fartFrame ?? "none"}`;
     const framePaths: Record<string, string> = {};
     for (const block of merged) {
       const k = tupleKey(block);
       if (framePaths[k]) continue;
       const buf = await composeFrame({
         monster, mood: block.mood, eyeState: block.state, bgColor,
-        clothing, bottom, cape, wig, mustache, mouthStyle, backgroundImage,
-        mainArm: block.mainArm, offArm: block.offArm, width, height,
+        clothing, bottom, base, mainHand, cape, wig, mustache, mouthStyle, backgroundImage,
+        mainArm: block.mainArm, offArm: block.offArm, fartFrame: block.fartFrame, width, height,
       });
       const p = path.join(tmpDir, `${k}.png`);
       fs.writeFileSync(p, buf);
@@ -1046,13 +1163,14 @@ export async function renderGestureClip(opts: GestureClipOpts): Promise<string> 
         "-vsync", "vfr",
         "-vf", `fps=${fps},format=yuv420p`,
         "-c:v", "libx264",
-        "-t", String(durationSec),
+        "-t", String(effectiveDurationSec),
         `"${outputPath}"`,
       ].join(" "),
       { stdio: "pipe" },
     );
 
-    console.log(`✅  ${monster}/${mood} gesture=${gesture} on ${bgColor} → ${path.resolve(outputPath)}`);
+    const label = gestureChain && gestureChain.length > 0 ? `chain=[${gestureChain.join(",")}]` : `gesture=${gesture}`;
+    console.log(`✅  ${monster}/${mood} ${label} on ${bgColor} → ${path.resolve(outputPath)}`);
     return outputPath;
   } finally {
     try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* ignore */ }
@@ -1088,7 +1206,8 @@ async function renderCellBeatFrames(
     if (cellByKey[k]) continue;
     const buf = await composeFrame({
       monster: cell.monster, mood: block.mood, eyeState: block.eyeState,
-      bgColor: cell.bgColor ?? "#FFE566", clothing: cell.clothing, bottom: cell.bottom,
+      bgColor: cell.bgColor ?? "#FFE566", backgroundImage: cell.backgroundImage,
+      clothing: cell.clothing, bottom: cell.bottom, base: cell.base, mainHand: cell.mainHand,
       cape: cell.cape, wig: cell.wig, mustache: cell.mustache, mouthStyle: cell.mouthStyle,
       fartFrame: block.fartFrame, mainArm: block.mainArm, offArm: block.offArm,
       width: cellSize, height: cellSize,
@@ -1149,8 +1268,12 @@ export interface GridCell {
   monster: Monster;
   mood?: Mood;
   bgColor?: string;
+  /** Image background relative to MONSTERS_DIR (e.g. "Background/aquarium.png"). */
+  backgroundImage?: string;
   clothing?: string[];
   bottom?: string;
+  base?: string;
+  mainHand?: string;
   cape?: string;
   wig?: string;
   mustache?: string;
@@ -1258,8 +1381,8 @@ export async function renderBradyBunch(opts: BradyBunchOpts): Promise<string> {
         const k = `${m}_${s}`;
         if (cellFrames[k]) return;
         const buf = await composeFrame({
-          monster: cell.monster, mood: m, eyeState: s, bgColor,
-          clothing: cell.clothing, bottom: cell.bottom, cape: cell.cape, wig: cell.wig, mustache: cell.mustache, mouthStyle: cell.mouthStyle,
+          monster: cell.monster, mood: m, eyeState: s, bgColor, backgroundImage: cell.backgroundImage,
+          clothing: cell.clothing, bottom: cell.bottom, base: cell.base, mainHand: cell.mainHand, cape: cell.cape, wig: cell.wig, mustache: cell.mustache, mouthStyle: cell.mouthStyle,
           width: cellSize, height: cellSize,
         });
         const p = path.join(tmpDir, `c${i}_${k}.png`);
@@ -1541,8 +1664,8 @@ export async function renderLineupPan(opts: LineupPanOpts): Promise<string> {
         const k = `${m}_${s}`;
         if (cellFrames[k]) return;
         const buf = await composeFrame({
-          monster: cell.monster, mood: m, eyeState: s, bgColor: bg,
-          clothing: cell.clothing, bottom: cell.bottom, cape: cell.cape, wig: cell.wig, mustache: cell.mustache, mouthStyle: cell.mouthStyle,
+          monster: cell.monster, mood: m, eyeState: s, bgColor: bg, backgroundImage: cell.backgroundImage,
+          clothing: cell.clothing, bottom: cell.bottom, base: cell.base, mainHand: cell.mainHand, cape: cell.cape, wig: cell.wig, mustache: cell.mustache, mouthStyle: cell.mouthStyle,
           width: cellSize, height: cellSize,
         });
         const p = path.join(tmpDir, `c${i}_${k}.png`);
