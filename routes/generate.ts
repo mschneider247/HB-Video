@@ -254,9 +254,11 @@ router.post("/api/generate/walkthrough", busyGuard, async (req, res) => {
         throw new Error(`Unknown media type at index ${i}: ${(item as any).type}`);
       }
 
-      // Most clips stay unfiltered — a color filter on every single clip
-      // reads as noisy rather than lively.
-      if (rng() < 0.4) {
+      // Screenshots are real game footage and must render exactly as
+      // captured — no color filters. Only non-screenshot clips get the
+      // occasional random filter, and even those stay unfiltered most of
+      // the time (a filter on every single clip reads as noisy, not lively).
+      if (item.type !== "screenshot" && rng() < 0.4) {
         const filter = pick(REAL_FILTERS, rng);
         const filteredPath = path.join(OUTPUT_DIR, `_wt_${ts}_${i}_fx.mp4`);
         await applyClipFilter(producedPath, filteredPath, filter);

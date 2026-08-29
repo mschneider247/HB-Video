@@ -60,11 +60,34 @@ function easeIn(t: number): number {
 // style 3: bottom-left diagonal → lower third, STAYS (no exit — it's the CTA)
 // style 4: left → center → exits right (upper third, mirror of 1)
 // style 5: top-right diagonal → center → exits bottom
+// Text is wrapped to fit within this fraction of the frame width, so long
+// strings break onto new lines instead of running off the left/right edges.
+const TEXT_MARGIN_FRAC = 0.86;
+
+function wrapTextLines(text: string, fontSize: number, maxWidth: number): string[] {
+  const charW = fontSize * 0.58;
+  const maxChars = Math.max(1, Math.floor(maxWidth / charW));
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let current = "";
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (candidate.length > maxChars && current) {
+      lines.push(current);
+      current = word;
+    } else {
+      current = candidate;
+    }
+  }
+  if (current) lines.push(current);
+  return lines.length > 0 ? lines : [text];
+}
+
 function getTextPos(
   text: string, style: number, localT: number,
   totalDur: number, W: number, H: number, fontSize: number,
 ): { x: number; y: number } {
-  const estW = text.length * fontSize * 0.58;
+  const estW = Math.min(text.length * fontSize * 0.58, W * TEXT_MARGIN_FRAC);
   const inDur  = 0.24;
   const outDur = 0.22;
   const holdEnd = totalDur - outDur;
@@ -144,6 +167,11 @@ function makeSvgTextBuffer(
   const { x, y } = getTextPos(text, style, localT, totalDur, W, H, fontSize);
   const strokeW = Math.max(3, Math.round(fontSize * 0.08));
   const transform = angle !== 0 ? `transform="rotate(${angle}, ${x}, ${y})"` : "";
+  const lines = wrapTextLines(text, fontSize, W * TEXT_MARGIN_FRAC);
+  const lineHeight = fontSize * 1.15;
+  const tspans = lines
+    .map((line, i) => `<tspan x="${x}" dy="${i === 0 ? -((lines.length - 1) / 2) * lineHeight : lineHeight}">${escapeXml(line)}</tspan>`)
+    .join("");
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}">
     <text x="${x}" y="${y}"
       font-family="Impact, Arial Black, sans-serif"
@@ -151,7 +179,7 @@ function makeSvgTextBuffer(
       fill="${color}" stroke="black" stroke-width="${strokeW}"
       paint-order="stroke" text-anchor="middle" dominant-baseline="central"
       ${transform}
-    >${escapeXml(text)}</text>
+    >${tspans}</text>
   </svg>`;
   return Buffer.from(svg);
 }
