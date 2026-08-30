@@ -491,7 +491,7 @@ export async function composeFrame(opts: FrameOpts): Promise<Buffer> {
   //
   //   fart cloud → cape bottom → bottom slot → held item → off arm → main arm
   //     → monster body → base recolor
-  //     → pants → shoes → chest                       (body-region clothing)
+  //     → shoes → pants → chest                       (body-region clothing)
   //     → mouth (default or styled) → mustache → eyes   (face stack)
   //     → cape top → beard → hat → other              (above-face accessories)
   //
@@ -511,8 +511,8 @@ export async function composeFrame(opts: FrameOpts): Promise<Buffer> {
   layers.push(mainArmPath(size, monster, mainArm));
   layers.push(path.join(MONSTERS_DIR, "Monsters", `${monster}.png`));
   if (base) layers.push(basePath(size, base));
-  for (const c of byBucket.pants) layers.push(path.join(MONSTERS_DIR, size, c));
   for (const c of byBucket.shoes) layers.push(path.join(MONSTERS_DIR, size, c));
+  for (const c of byBucket.pants) layers.push(path.join(MONSTERS_DIR, size, c));
   for (const c of byBucket.chest) layers.push(path.join(MONSTERS_DIR, size, c));
   layers.push(mouthPath(size, mood, mouthStyle));
   if (mustache) layers.push(mustachePath(size, mustache, mood));
@@ -1278,9 +1278,11 @@ export interface GridCell {
   wig?: string;
   mustache?: string;
   mouthStyle?: string;
-  /** Behavior beat to play during the main loop. Stagger these across cells for a cascade. */
+  /** Behavior beat to play. Stagger these across cells for a cascade. */
   behavior?: "fart" | "eyeRoll" | "wave" | "scratch";
-  /** When (seconds into the main loop) the behavior fires. Defaults vary per behavior. */
+  /** When (seconds into the main loop) the behavior fires. Negative values reach back into
+   *  the intro wait (before the loop starts) — clamped to no earlier than this cell's own
+   *  settle time, so it still fires promptly once the cell is actually on screen. Defaults vary per behavior. */
   behaviorAt?: number;
 }
 
@@ -1357,6 +1359,13 @@ export async function renderBradyBunch(opts: BradyBunchOpts): Promise<string> {
   const canvasSize = cellSize * 3;
 
   try {
+    // Intro timing, computed up front so per-cell intro timelines (below) know
+    // how much runway they need to cover before the main loop takes over.
+    const perMonsterIntroSec = centerHoldSec + slideSec;
+    const introTotalSec = 8 * perMonsterIntroSec;
+    const titleStart    = introTotalSec + gridSettleSec;
+    const loopStart     = titleStart + titlePopSec;
+
     // ── 1. Build per-cell timelines and lazily render reference frames ──
     // Cache is keyed by `${mood}_${eye}` so mood-drift naturally adds entries.
     // We only render frames at cellSize — the new center-slide intro keeps
@@ -1364,6 +1373,7 @@ export async function renderBradyBunch(opts: BradyBunchOpts): Promise<string> {
     type CellRender = {
       cell: GridCell;
       cellFrames: Record<string, string>;       // key: `${mood}_${eye}`
+      introTimeline: Block[];                    // blinking while hidden/centerHold/sliding/settled-waiting
       timeline: Block[];                         // for the main loop
       beat?: CellBeat;
     };
@@ -1390,9 +1400,12 @@ export async function renderBradyBunch(opts: BradyBunchOpts): Promise<string> {
         cellFrames[k] = p;
       };
 
-      // Always render the start mood × open at minimum — needed for the intro
-      // hold (we don't sample the timeline during intro, just show "open").
-      await ensureCellFrame(mood, "open");
+      // Blink timeline covering the whole time this cell can be on-screen
+      // before the loop starts (hidden cells just aren't sampled) — keeps
+      // monsters visibly alive through centerHold, the slide, and any wait
+      // in the settled grid, instead of freezing on one "open" frame.
+      const introTimeline = generateTimeline(mood, Math.max(0.1, loopStart), hashSeed(`brady-intro-cell${i}-${cell.monster}-${mood}`));
+      for (const block of introTimeline) await ensureCellFrame(block.mood, block.state);
 
       // Timeline for the main loop. eyeRoll → forced openUp at behaviorAt.
       const eyeRollAt = cell.behavior === "eyeRoll" ? (cell.behaviorAt ?? loopSec / 2) : undefined;
@@ -1403,7 +1416,7 @@ export async function renderBradyBunch(opts: BradyBunchOpts): Promise<string> {
 
       const beat = await buildCellBeat(cell, i, mood, loopSec, cellSize, tmpDir);
 
-      renders.push({ cell, cellFrames, timeline, beat });
+      renders.push({ cell, cellFrames, introTimeline, timeline, beat });
     }
 
     // ── 2. Title card ──
@@ -1421,12 +1434,8 @@ export async function renderBradyBunch(opts: BradyBunchOpts): Promise<string> {
     const titlePngPath = path.join(tmpDir, "title.png");
     fs.writeFileSync(titlePngPath, await sharp(Buffer.from(titleSvg)).png().toBuffer());
 
-    // ── 3. Master timeline ──
-    const perMonsterIntroSec = centerHoldSec + slideSec;
-    const introTotalSec = 8 * perMonsterIntroSec;
-    const titleStart    = introTotalSec + gridSettleSec;
-    const loopStart     = titleStart + titlePopSec;
-    const totalSec      = loopStart + loopSec;
+    // ── 3. Master timeline ── (perMonsterIntroSec/introTotalSec/titleStart/loopStart computed up front, above)
+    const totalSec = loopStart + loopSec;
 
     // Cell positions (top-left corners) in row-major order, skipping center title cell.
     const cellPositions = [
@@ -1483,11 +1492,12 @@ export async function renderBradyBunch(opts: BradyBunchOpts): Promise<string> {
 
     const bgRgb = hexToRgb(titleBgColor);
 
-    // While a monster is in the centerHold or sliding phase we just show its
-    // dominant "open" frame — keeps the cache lean and the intro readable.
-    const introFrameOf = (r: { cell: GridCell; cellFrames: Record<string, string> }) => {
-      const introMood = r.cell.mood ?? "happy";
-      return r.cellFrames[`${introMood}_open`];
+    // Samples a cell's intro blink timeline at absolute video time `t`, so
+    // monsters keep blinking through centerHold, the slide, and any wait in
+    // the settled grid instead of freezing on one "open" frame.
+    const introFrameOf = (r: { introTimeline: Block[]; cellFrames: Record<string, string> }, t: number) => {
+      const sample = sampleAt(r.introTimeline, t);
+      return r.cellFrames[`${sample.mood}_${sample.state}`];
     };
 
     for (let f = 0; f < totalFrames; f++) {
@@ -1503,18 +1513,26 @@ export async function renderBradyBunch(opts: BradyBunchOpts): Promise<string> {
         const cs = cellStateAt(i, t);
         if (cs.phase !== "settled") continue;
 
-        // Loop only starts at `loopStart`. Before then (during gridSettle + titlePop),
-        // settled cells just sit calmly with the cell's start mood/open eye.
-        if (t < loopStart) {
-          layers.push({ input: introFrameOf(r), left: cellPositions[i].x, top: cellPositions[i].y });
-          continue;
+        const loopT = t - loopStart; // negative while still waiting on the intro/title
+
+        // Behavior beat — checked before the loop officially starts too, so a
+        // burst with a negative behaviorAt (assigned in routes/generate.ts to
+        // land during the intro wait) can fire early. Clamped to no earlier
+        // than this cell's own settle time so a beat never gets missed just
+        // because this particular cell was one of the later ones seated.
+        if (r.beat) {
+          const settleSec = (i + 1) * perMonsterIntroSec - loopStart;
+          const beatLocal = loopT - Math.max(r.beat.startSec, settleSec);
+          if (beatLocal >= 0 && beatLocal < r.beat.duration) {
+            layers.push({ input: sampleBeatFrame(r.beat.blocks, r.beat.cellByKey, beatLocal), left: cellPositions[i].x, top: cellPositions[i].y });
+            continue;
+          }
         }
 
-        // Loop phase — apply behavior-beat override if applicable
-        const loopT = t - loopStart;
-        const beatLocal = r.beat ? loopT - r.beat.startSec : -1;
-        if (r.beat && beatLocal >= 0 && beatLocal < r.beat.duration) {
-          layers.push({ input: sampleBeatFrame(r.beat.blocks, r.beat.cellByKey, beatLocal), left: cellPositions[i].x, top: cellPositions[i].y });
+        // Loop hasn't started and no beat is active — keep blinking on the
+        // intro timeline rather than sitting frozen.
+        if (t < loopStart) {
+          layers.push({ input: introFrameOf(r, t), left: cellPositions[i].x, top: cellPositions[i].y });
           continue;
         }
 
@@ -1532,12 +1550,12 @@ export async function renderBradyBunch(opts: BradyBunchOpts): Promise<string> {
         const cs = cellStateAt(i, t);
 
         if (cs.phase === "centerHold") {
-          layers.push({ input: introFrameOf(r), left: titlePos.x, top: titlePos.y });
+          layers.push({ input: introFrameOf(r, t), left: titlePos.x, top: titlePos.y });
         } else if (cs.phase === "sliding") {
           const p = cs.progress;
           const x = Math.round(titlePos.x + (cellPositions[i].x - titlePos.x) * p);
           const y = Math.round(titlePos.y + (cellPositions[i].y - titlePos.y) * p);
-          layers.push({ input: introFrameOf(r), left: x, top: y });
+          layers.push({ input: introFrameOf(r, t), left: x, top: y });
         }
       }
 

@@ -166,12 +166,24 @@ export interface RandomModel {
  *  folder. */
 export function pickRandomModel(
   pools: AssetPools, rng: () => number,
-  opts: { monsterPool?: Monster[] } = {},
+  opts: { monsterPool?: Monster[]; usedItems?: Set<string> } = {},
 ): RandomModel {
   const monsterPool = opts.monsterPool ?? pools.validMonsters;
 
   const monster = pick(monsterPool, rng);
   const mood = pick(MOODS, rng);
+
+  // When the caller is tracking items already used elsewhere (e.g. Squad
+  // Grid, so 8 monsters don't end up in the same hat), prefer an item this
+  // Set hasn't seen yet; fall back to the full pool once every option in it
+  // has already been used, rather than leaving the slot empty.
+  const used = opts.usedItems;
+  const pickFresh = (items: string[]): string => {
+    const avail = used ? items.filter(it => !used.has(it)) : items;
+    const chosen = avail.length > 0 ? pick(avail, rng) : pick(items, rng);
+    used?.add(chosen);
+    return chosen;
+  };
 
   let bgColor = "#1a1a24";
   let backgroundImage: string | undefined;
@@ -192,36 +204,36 @@ export function pickRandomModel(
   let wearingRollerblades = false;
   const rollerblades = byBucket.rollerblade;
   if (rollerblades.length > 0 && rng() < SLOT_CHANCE.rollerblade) {
-    clothing.push(pick(rollerblades, rng));
+    clothing.push(pickFresh(rollerblades));
     wearingRollerblades = true;
   } else if (byBucket.shoes.length > 0 && rng() < SLOT_CHANCE.shoes) {
-    clothing.push(pick(byBucket.shoes, rng));
+    clothing.push(pickFresh(byBucket.shoes));
   }
   for (const bucket of ["hat", "chest", "pants", "beard"] as ClothingBucket[]) {
     const items = byBucket[bucket];
-    if (items.length > 0 && rng() < SLOT_CHANCE[bucket]) clothing.push(pick(items, rng));
+    if (items.length > 0 && rng() < SLOT_CHANCE[bucket]) clothing.push(pickFresh(items));
   }
 
   const capes = big ? pools.bigCapes : pools.smallCapes;
-  const cape = capes.length > 0 && rng() < 0.70 ? pick(capes, rng) : undefined;
+  const cape = capes.length > 0 && rng() < 0.70 ? pickFresh(capes) : undefined;
 
   const wigs = big ? pools.bigWigs : pools.smallWigs;
-  const wig = wigs.length > 0 && rng() < 0.60 ? pick(wigs, rng) : undefined;
+  const wig = wigs.length > 0 && rng() < 0.60 ? pickFresh(wigs) : undefined;
 
   // Skateboard/hoverboard-type ride-on item — skipped if already on rollerblades.
   const bottom = !wearingRollerblades && pools.bottomItems.length > 0 && rng() < 0.60
-    ? pick(pools.bottomItems, rng) : undefined;
+    ? pickFresh(pools.bottomItems) : undefined;
 
   const mustaches = big ? pools.bigMustaches : pools.smallMustaches;
-  const mustache = mustaches.length > 0 && rng() < 0.50 ? pick(mustaches, rng) : undefined;
+  const mustache = mustaches.length > 0 && rng() < 0.50 ? pickFresh(mustaches) : undefined;
 
   const baseOptions = big ? pools.bigBase : pools.smallBase;
   const base = baseOptions.length > 0 && rng() < BASE_CHANCE
-    ? pick(baseOptions, rng).replace(/\.png$/i, "") : undefined;
+    ? pickFresh(baseOptions).replace(/\.png$/i, "") : undefined;
 
   const mainHandOptions = big ? pools.bigMainHand : pools.smallMainHand;
   const mainHand = mainHandOptions.length > 0 && rng() < MAIN_HAND_CHANCE
-    ? pick(mainHandOptions, rng).replace(/\.png$/i, "") : undefined;
+    ? pickFresh(mainHandOptions).replace(/\.png$/i, "") : undefined;
 
   return { monster, mood, bgColor, backgroundImage, clothing, cape, wig, bottom, mustache, base, mainHand };
 }

@@ -87,23 +87,44 @@ router.post("/api/generate/spotlight", busyGuard, async (req, res) => {
 // ----------------------------------------------------------------
 // Squad Grid
 // ----------------------------------------------------------------
-// The hand-authored DEFAULT_GRID (blink.ts) staggers behaviors on purpose —
-// 5 of 8 cells, at most one fart, spread across the loop — so two loud
-// beats never collide. Random per-cell rolls would lose that on their own,
-// so this mirrors the same shape: 2-3 cells get a behavior, at most one fart.
+// Each cell renders its behavior beat independently (its own pre-rendered
+// frame cache), so there's no technical reason two cells can't fire the same
+// gesture at once. We lean into that: wave/scratch/fart each get their own
+// "burst" — 2-3 cells assigned the same behavior at the same behaviorAt — so
+// every gesture reads as a little group moment instead of one lonely monster.
+// Bursts are staggered like the hand-authored DEFAULT_GRID (blink.ts), and
+// any leftover cells occasionally get a solo eyeRoll.
+//
+// behaviorAt is seconds relative to the main loop's start — negative values
+// reach back into the intro wait (blink.ts's center-slide sequence, ~7s with
+// its default timing) so the first burst or two can already be playing while
+// the grid is still filling in, instead of everything staying blink-only
+// until the loop begins. blink.ts clamps each cell's fire time to no earlier
+// than when it personally settles into the grid, so nothing is wasted if a
+// burst lands on a cell that hasn't been seated yet.
 function assignGridBehaviors(rng: () => number, loopSec: number): Array<Pick<GridCell, "behavior" | "behaviorAt">> {
   const out: Array<Pick<GridCell, "behavior" | "behaviorAt">> = Array.from({ length: 8 }, () => ({}));
   const indices = shuffle([0, 1, 2, 3, 4, 5, 6, 7], rng);
-  const count = 2 + Math.floor(rng() * 2); // 2 or 3 animated cells
-  const spacing = (loopSec - 2.5) / count;
-  let usedFart = false;
-  for (let i = 0; i < count; i++) {
-    let behavior = pick(["eyeRoll", "wave", "scratch", "fart"] as const, rng);
-    if (behavior === "fart") {
-      if (usedFart) behavior = pick(["eyeRoll", "wave", "scratch"] as const, rng);
-      else usedFart = true;
+  const burstTypes = shuffle(["wave", "scratch", "fart"] as const, rng);
+  const introLeadSec = 5.0;
+  const windowStart = -introLeadSec;
+  const windowEnd = loopSec - 1.5;
+  const spacing = (windowEnd - windowStart) / burstTypes.length;
+
+  let cursor = 0;
+  for (let i = 0; i < burstTypes.length; i++) {
+    const behavior = burstTypes[i];
+    const groupSize = Math.min(2 + Math.floor(rng() * 2), indices.length - cursor); // 2-3 cells fire together
+    const at = windowStart + i * spacing;
+    for (let g = 0; g < groupSize; g++) {
+      out[indices[cursor]] = { behavior, behaviorAt: at };
+      cursor++;
     }
-    out[indices[i]] = { behavior, behaviorAt: 1.0 + i * spacing };
+  }
+  // Leftover cells occasionally get a solo eyeRoll, spread across the loop.
+  while (cursor < indices.length && rng() < 0.5) {
+    out[indices[cursor]] = { behavior: "eyeRoll", behaviorAt: 1.0 + rng() * (loopSec - 2.5) };
+    cursor++;
   }
   return out;
 }
@@ -123,10 +144,23 @@ router.post("/api/generate/grid", busyGuard, async (req, res) => {
     return;
   }
 
-  const loopSec = 12;
+  const loopSec = 10;
   const behaviors = assignGridBehaviors(rng, loopSec);
+
+  // Squad Grid is meant to show off the roster, so each of the 8 cells gets
+  // a distinct monster and — as much as the catalogue allows — distinct
+  // clothing/accessories rather than the same hat or shoes reappearing.
+  // remainingMonsters shrinks as cells are filled; usedItems is shared
+  // across all 8 pickRandomModel calls so an item picked for cell 0 won't
+  // be picked again for cell 5. Both fall back to reuse only once the pool
+  // actually runs out (more monsters/cells than distinct art assets), so a
+  // slot is never left empty just to avoid a repeat.
+  let remainingMonsters = pools.validMonsters.slice();
+  const usedItems = new Set<string>();
   const cells: GridCell[] = Array.from({ length: 8 }, (_, i) => {
-    const model = pickRandomModel(pools, rng);
+    const monsterPool = remainingMonsters.length > 0 ? remainingMonsters : pools.validMonsters;
+    const model = pickRandomModel(pools, rng, { monsterPool, usedItems });
+    remainingMonsters = remainingMonsters.filter(m => m !== model.monster);
     return {
       monster: model.monster, mood: model.mood, bgColor: model.bgColor, backgroundImage: model.backgroundImage,
       clothing: model.clothing, bottom: model.bottom, base: model.base, mainHand: model.mainHand, cape: model.cape, wig: model.wig, mustache: model.mustache,
