@@ -1,14 +1,9 @@
-export const BIG_MONSTERS   = ["frank", "wolf", "murk", "biggs"] as const;
-export const SMALL_MONSTERS = ["stumbles", "iggs", "wrapps", "entsy", "jimothy"] as const;
+// The monster roster is no longer kept here: the rig videos read the app's own
+// MONSTERS and live rigs (rig/outfits.ts rigRoster), so new species such as
+// Bonder show up without edits. The old 9-monster sprite roster lives on in
+// archive/legacy/ with the pipeline that used it.
 
-export type BigMonster   = typeof BIG_MONSTERS[number];
-export type SmallMonster = typeof SMALL_MONSTERS[number];
-export type Monster      = BigMonster | SmallMonster;
-
-// Per-monster asset subfolder name — shared by Eyes/ and Arms/ (both live at
-// {Big|Small}/{Eyes|Arms}/{folder}/). Single source of truth so blink.ts and
-// routes/assets.ts don't maintain their own copies.
-export const MONSTER_FOLDER: Record<Monster, string> = {
-  frank: "Frank", wolf: "Wolf", murk: "Murk", biggs: "Biggs",
-  stumbles: "Stumbles", iggs: "Iggs", wrapps: "Wrapps", entsy: "Entsy", jimothy: "Jimothy",
-};
+// Falls back into the CTA slot whenever a generation request leaves it blank,
+// so every video ends on a call to action by default without the wizard
+// having to remember to type one each time.
+export const DEFAULT_CTA = "socialsin.com";

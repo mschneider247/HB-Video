@@ -13,3 +13,4 @@ GoodToGo/
 # Misc
 generation-log.json
 _bash_write_test.txt
+.cache/

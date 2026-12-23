@@ -156,6 +156,15 @@ input[type=text]:focus, textarea:focus { outline: none; border-color: var(--acce
 }
 .media-item .icon-btn:hover { color: var(--text); background: var(--panel-2); }
 
+/* Demo Reel clip picker */
+.demo-item { align-items: center; }
+.demo-item:not(.picked) { opacity: 0.55; }
+.demo-item video.thumb { width: 42px; height: 84px; border: none; border-radius: 6px; max-height: none; }
+.demo-item .demo-info { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.demo-item .demo-info input[type=text] { padding: 6px 8px; font-size: 12.5px; }
+.demo-item input[type=checkbox], .check-field input { accent-color: #FFE566; width: 16px; height: 16px; flex-shrink: 0; }
+.check-field { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--text); cursor: pointer; margin: 4px 0 14px; }
+
 /* Result screen */
 .video-frame { display: flex; justify-content: center; }
 video { max-width: 100%; max-height: 62vh; border-radius: 14px; border: 1px solid var(--border); background: #000; }

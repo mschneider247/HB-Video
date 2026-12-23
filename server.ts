@@ -2,14 +2,10 @@ import express from "express";
 import * as path from "path";
 import * as fs from "fs";
 import dotenv from "dotenv";
-import { PORT, MONSTERS_DIR, OUTPUT_DIR, GOOD_TO_GO_DIR, SCREENSHOTS_DIR, COMPOSED_DIR, CLIPS_DIR } from "./config";
+import { PORT, MONSTERS_DIR, OUTPUT_DIR, GOOD_TO_GO_DIR, SCREENSHOTS_DIR, COMPOSED_DIR, CLIPS_DIR, RECORDINGS_DIR } from "./config";
 import "./utils/ffmpeg"; // initialises ffmpeg path on import
 import assetsRouter   from "./routes/assets";
-import videoRouter    from "./routes/video";
-import blinkRouter    from "./routes/blink";
-import tempoRouter    from "./routes/tempo";
-import generateRouter from "./routes/generate";
-import uploadRouter   from "./routes/upload";
+import showcaseRouter from "./routes/showcase";
 
 dotenv.config();
 
@@ -17,7 +13,7 @@ const app = express();
 app.use(express.json({ limit: "50mb" }));
 
 // Ensure output directories exist
-for (const dir of [OUTPUT_DIR, GOOD_TO_GO_DIR, SCREENSHOTS_DIR, COMPOSED_DIR, CLIPS_DIR]) {
+for (const dir of [OUTPUT_DIR, GOOD_TO_GO_DIR, SCREENSHOTS_DIR, COMPOSED_DIR, CLIPS_DIR, RECORDINGS_DIR]) {
   if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 }
 
@@ -43,12 +39,8 @@ app.use("/clips",       express.static(CLIPS_DIR, {
 }));
 
 // API routes
-app.use(assetsRouter);
-app.use(videoRouter);
-app.use(blinkRouter);
-app.use(tempoRouter);
-app.use(generateRouter);
-app.use(uploadRouter);
+app.use(assetsRouter);   // GoodToGo listing, approve / reject
+app.use(showcaseRouter); // the 6.2 rig videos + D20 Roll (routes/showcase.ts)
 
 app.listen(PORT, () => {
   console.log(`HB-Video running at http://localhost:${PORT}`);

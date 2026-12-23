@@ -8,6 +8,7 @@ import * as path from "path";
 import * as fs from "fs";
 import { execSync } from "child_process";
 import { OUTPUT_DIR, SCREENSHOTS_DIR, CLIPS_DIR } from "../config";
+import { DEFAULT_CTA } from "../constants";
 import { mulberry32, pick, shuffle } from "../utils/rng";
 import { loadAssetPools, pickRandomModel } from "../utils/autoModel";
 import { busyGuard } from "../utils/busyGuard";
@@ -22,6 +23,12 @@ import { burnTextOverlay, OverlayTexts } from "../utils/textOverlay";
 import { renderGestureClip, renderBradyBunch, GridCell, GestureKind } from "../blink";
 
 const router = Router();
+
+// Every generated video ends on a CTA by default so it's never accidentally
+// missing — the wizard's CTA field can still override or blank it.
+function withDefaultCta(texts: OverlayTexts): OverlayTexts {
+  return { ...texts, cta: texts.cta?.trim() || DEFAULT_CTA };
+}
 
 const ASPECTS = new Set(["9:16", "1:1", "16:9"]);
 function dimsFor(aspectRatio: string): [number, number] {
@@ -68,12 +75,12 @@ router.post("/api/generate/spotlight", busyGuard, async (req, res) => {
   try {
     await renderGestureClip({
       monster: model.monster, mood: model.mood, bgColor: model.bgColor, backgroundImage: model.backgroundImage,
-      clothing: model.clothing, bottom: model.bottom, base: model.base, mainHand: model.mainHand, cape: model.cape, wig: model.wig, mustache: model.mustache,
+      clothing: model.clothing, bottom: model.bottom, base: model.base, mainHand: model.mainHand, cape: model.cape, wig: model.wig, mustache: model.mustache, armsFrom: model.armsFrom, eyesFrom: model.eyesFrom,
       seed, gestureChain,
       width: w, height: h, outputPath: rawPath,
     });
 
-    await burnTextOverlay(rawPath, outputPath, texts, w, h, rng);
+    await burnTextOverlay(rawPath, outputPath, withDefaultCta(texts), w, h, rng);
     if (rawPath !== outputPath) { try { fs.unlinkSync(rawPath); } catch { /* ignore */ } }
 
     console.log(`✅ Saved: ${outputPath}`);
@@ -163,7 +170,7 @@ router.post("/api/generate/grid", busyGuard, async (req, res) => {
     remainingMonsters = remainingMonsters.filter(m => m !== model.monster);
     return {
       monster: model.monster, mood: model.mood, bgColor: model.bgColor, backgroundImage: model.backgroundImage,
-      clothing: model.clothing, bottom: model.bottom, base: model.base, mainHand: model.mainHand, cape: model.cape, wig: model.wig, mustache: model.mustache,
+      clothing: model.clothing, bottom: model.bottom, base: model.base, mainHand: model.mainHand, cape: model.cape, wig: model.wig, mustache: model.mustache, armsFrom: model.armsFrom, eyesFrom: model.eyesFrom,
       ...behaviors[i],
     };
   });
@@ -242,7 +249,7 @@ router.post("/api/generate/walkthrough", busyGuard, async (req, res) => {
       console.log(`👋 Walkthrough intro bumper: ${model.monster}`);
       await renderGestureClip({
         monster: model.monster, mood: model.mood, bgColor: model.bgColor, backgroundImage: model.backgroundImage,
-        clothing: model.clothing, bottom: model.bottom, base: model.base, mainHand: model.mainHand, cape: model.cape, wig: model.wig, mustache: model.mustache,
+        clothing: model.clothing, bottom: model.bottom, base: model.base, mainHand: model.mainHand, cape: model.cape, wig: model.wig, mustache: model.mustache, armsFrom: model.armsFrom, eyesFrom: model.eyesFrom,
         durationSec: introDur, gesture: "wave", width: vW, height: vH, outputPath: introPath,
       });
       tempClips.push(introPath);
@@ -311,7 +318,7 @@ router.post("/api/generate/walkthrough", busyGuard, async (req, res) => {
       console.log(`👋 Walkthrough outro bumper: ${model.monster}`);
       await renderGestureClip({
         monster: model.monster, mood: model.mood, bgColor: model.bgColor, backgroundImage: model.backgroundImage,
-        clothing: model.clothing, bottom: model.bottom, base: model.base, mainHand: model.mainHand, cape: model.cape, wig: model.wig, mustache: model.mustache,
+        clothing: model.clothing, bottom: model.bottom, base: model.base, mainHand: model.mainHand, cape: model.cape, wig: model.wig, mustache: model.mustache, armsFrom: model.armsFrom, eyesFrom: model.eyesFrom,
         durationSec: outroDur, gesture: "none",
         forceEyeStateAt: 1.0, forceEyeState: "wink", forceEyeStateDur: 1.0,
         width: vW, height: vH, outputPath: outroPath,
@@ -335,7 +342,7 @@ router.post("/api/generate/walkthrough", busyGuard, async (req, res) => {
 
     const outputName = `habitbeast_walkthrough_${ts}.mp4`;
     const outputPath = path.join(OUTPUT_DIR, outputName);
-    await burnTextOverlay(rawPath, outputPath, texts, vW, vH, rng);
+    await burnTextOverlay(rawPath, outputPath, withDefaultCta(texts), vW, vH, rng);
 
     console.log(`✅ Saved: ${outputPath}`);
     res.json({ success: true, file: outputName, seed });

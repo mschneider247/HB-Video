@@ -357,6 +357,9 @@ export function generateTimeline(
 // to render an entire blink loop via concat.
 // ----------------------------------------------------------------
 function hexToRgb(hex: string): { r: number; g: number; b: number; alpha: number } {
+  // "transparent" leaves the canvas clear so a caller can stand the monster on
+  // its own backdrop (the D20 / Demo Reel scenes draw the lab art themselves).
+  if (hex.trim().toLowerCase() === "transparent") return { r: 0, g: 0, b: 0, alpha: 0 };
   const m = /^#?([0-9a-f]{6})$/i.exec(hex.trim());
   if (!m) return { r: 26, g: 26, b: 36, alpha: 1 }; // dark fallback
   const n = parseInt(m[1], 16);
@@ -404,6 +407,12 @@ export interface FrameOpts {
   /** Main-hand arm pose — "fist" for fart-strain/flex, else "rest". Pulls
    *  {size}/Arms/{MonsterFolder}/main[Fist].png. */
   mainArm?: "rest" | "fist";
+  /** Body swaps (the app's Closet ARMS/EYE(S) slots, 6.0): draw another
+   *  species' arm or eye layer in place of this monster's. Only a donor from
+   *  the same size group lines up (shared canvas layout); anything else falls
+   *  back to the native layer, mirroring the app's getBodySwapSourceId. */
+  armsFrom?: Monster;
+  eyesFrom?: Monster;
   width: number;
   height: number;
 }
@@ -477,6 +486,8 @@ function clothingBucket(filename: string): ClothingBucket {
 export async function composeFrame(opts: FrameOpts): Promise<Buffer> {
   const { monster, mood, eyeState, bgColor, backgroundImage, clothing = [], bottom, base, mainHand, cape, wig, mustache, mouthStyle, fartFrame, offArm, width, height } = opts;
   const size = sizeFor(monster);
+  const armSrc = opts.armsFrom && sizeFor(opts.armsFrom) === size ? opts.armsFrom : monster;
+  const eyeSrc = opts.eyesFrom && sizeFor(opts.eyesFrom) === size ? opts.eyesFrom : monster;
   // Holding an item means a constant grip — forces the main arm to "fist"
   // regardless of whatever the caller passed, mirroring the source app.
   const mainArm = mainHand ? "fist" : (opts.mainArm ?? "rest");
@@ -507,8 +518,8 @@ export async function composeFrame(opts: FrameOpts): Promise<Buffer> {
   if (wig)    layers.push(wigBottomPath(size, wig));
   if (bottom) layers.push(path.join(MONSTERS_DIR, "Bottom", bottom));
   if (mainHand) layers.push(mainHandPath(size, mainHand));
-  layers.push(offArmPath(size, monster, offArm ?? "rest"));
-  layers.push(mainArmPath(size, monster, mainArm));
+  layers.push(offArmPath(size, armSrc, offArm ?? "rest"));
+  layers.push(mainArmPath(size, armSrc, mainArm));
   layers.push(path.join(MONSTERS_DIR, "Monsters", `${monster}.png`));
   if (base) layers.push(basePath(size, base));
   for (const c of byBucket.shoes) layers.push(path.join(MONSTERS_DIR, size, c));
@@ -516,7 +527,7 @@ export async function composeFrame(opts: FrameOpts): Promise<Buffer> {
   for (const c of byBucket.chest) layers.push(path.join(MONSTERS_DIR, size, c));
   layers.push(mouthPath(size, mood, mouthStyle));
   if (mustache) layers.push(mustachePath(size, mustache, mood));
-  layers.push(path.join(MONSTERS_DIR, size, "Eyes", EYE_FOLDER[monster], `${eyeState}.png`));
+  layers.push(path.join(MONSTERS_DIR, size, "Eyes", EYE_FOLDER[eyeSrc], `${eyeState}.png`));
   if (cape) layers.push(capeTopPath(size, cape));
   if (wig)  layers.push(wigTopPath(size, wig));
   for (const b of byBucket.beard) layers.push(path.join(MONSTERS_DIR, size, b));
@@ -596,6 +607,8 @@ export interface BlinkClipOpts {
   wig?: string;            // e.g. "elvisWig" — independent paired wig layer
   mustache?: string;       // e.g. "founder" / "greenStash" / "hairy" — mood-driven overlay
   mouthStyle?: string;     // e.g. "pretty" / "red" — mood-driven styled lips
+  armsFrom?: Monster;      // body swap: same-size donor species arms (see FrameOpts)
+  eyesFrom?: Monster;      // body swap: same-size donor species eyes
   /** Image background relative to MONSTERS_DIR (e.g. "Background/aquarium.png"). */
   backgroundImage?: string;
   durationSec?: number;    // default: 8
@@ -624,6 +637,8 @@ export async function renderBlinkClip(opts: BlinkClipOpts): Promise<string> {
     wig,
     mustache,
     mouthStyle,
+    armsFrom,
+    eyesFrom,
     backgroundImage,
     durationSec = 8,
     fps = 24,
@@ -654,7 +669,7 @@ export async function renderBlinkClip(opts: BlinkClipOpts): Promise<string> {
       if (framePaths[k]) continue;
       const buf = await composeFrame({
         monster, mood: block.mood, eyeState: block.state, bgColor,
-        clothing, bottom, base, mainHand, cape, wig, mustache, mouthStyle, backgroundImage, width, height,
+        clothing, bottom, base, mainHand, cape, wig, mustache, mouthStyle, armsFrom, eyesFrom, backgroundImage, width, height,
       });
       const p = path.join(tmpDir, `${k}.png`);
       fs.writeFileSync(p, buf);
@@ -756,6 +771,8 @@ export interface FartClipOpts {
   wig?: string;
   mustache?: string;
   mouthStyle?: string;
+  armsFrom?: Monster;
+  eyesFrom?: Monster;
   backgroundImage?: string;
   fps?: number;            // default: 24
   width?: number;          // default: 1080
@@ -783,6 +800,8 @@ export async function renderFartClip(opts: FartClipOpts): Promise<string> {
     wig,
     mustache,
     mouthStyle,
+    armsFrom,
+    eyesFrom,
     backgroundImage,
     fps = 24,
     width = 1080,
@@ -813,7 +832,7 @@ export async function renderFartClip(opts: FartClipOpts): Promise<string> {
       if (cache[key]) continue;
       const buf = await composeFrame({
         monster, mood: block.mood, eyeState: block.eyeState, bgColor,
-        clothing, bottom, base, mainHand, cape, wig, mustache, mouthStyle, backgroundImage, fartFrame: block.fartFrame, width, height,
+        clothing, bottom, base, mainHand, cape, wig, mustache, mouthStyle, armsFrom, eyesFrom, backgroundImage, fartFrame: block.fartFrame, width, height,
       });
       const p = path.join(tmpDir, `${key}.png`);
       fs.writeFileSync(p, buf);
@@ -1056,6 +1075,8 @@ export async function renderGestureClip(opts: GestureClipOpts): Promise<string> 
     wig,
     mustache,
     mouthStyle,
+    armsFrom,
+    eyesFrom,
     backgroundImage,
     durationSec = 8,
     fps = 24,
@@ -1135,7 +1156,7 @@ export async function renderGestureClip(opts: GestureClipOpts): Promise<string> 
       if (framePaths[k]) continue;
       const buf = await composeFrame({
         monster, mood: block.mood, eyeState: block.state, bgColor,
-        clothing, bottom, base, mainHand, cape, wig, mustache, mouthStyle, backgroundImage,
+        clothing, bottom, base, mainHand, cape, wig, mustache, mouthStyle, armsFrom, eyesFrom, backgroundImage,
         mainArm: block.mainArm, offArm: block.offArm, fartFrame: block.fartFrame, width, height,
       });
       const p = path.join(tmpDir, `${k}.png`);
@@ -1209,6 +1230,7 @@ async function renderCellBeatFrames(
       bgColor: cell.bgColor ?? "#FFE566", backgroundImage: cell.backgroundImage,
       clothing: cell.clothing, bottom: cell.bottom, base: cell.base, mainHand: cell.mainHand,
       cape: cell.cape, wig: cell.wig, mustache: cell.mustache, mouthStyle: cell.mouthStyle,
+      armsFrom: cell.armsFrom, eyesFrom: cell.eyesFrom,
       fartFrame: block.fartFrame, mainArm: block.mainArm, offArm: block.offArm,
       width: cellSize, height: cellSize,
     });
@@ -1278,6 +1300,8 @@ export interface GridCell {
   wig?: string;
   mustache?: string;
   mouthStyle?: string;
+  armsFrom?: Monster;
+  eyesFrom?: Monster;
   /** Behavior beat to play. Stagger these across cells for a cascade. */
   behavior?: "fart" | "eyeRoll" | "wave" | "scratch";
   /** When (seconds into the main loop) the behavior fires. Negative values reach back into
@@ -1393,6 +1417,7 @@ export async function renderBradyBunch(opts: BradyBunchOpts): Promise<string> {
         const buf = await composeFrame({
           monster: cell.monster, mood: m, eyeState: s, bgColor, backgroundImage: cell.backgroundImage,
           clothing: cell.clothing, bottom: cell.bottom, base: cell.base, mainHand: cell.mainHand, cape: cell.cape, wig: cell.wig, mustache: cell.mustache, mouthStyle: cell.mouthStyle,
+          armsFrom: cell.armsFrom, eyesFrom: cell.eyesFrom,
           width: cellSize, height: cellSize,
         });
         const p = path.join(tmpDir, `c${i}_${k}.png`);
@@ -1684,6 +1709,7 @@ export async function renderLineupPan(opts: LineupPanOpts): Promise<string> {
         const buf = await composeFrame({
           monster: cell.monster, mood: m, eyeState: s, bgColor: bg, backgroundImage: cell.backgroundImage,
           clothing: cell.clothing, bottom: cell.bottom, base: cell.base, mainHand: cell.mainHand, cape: cell.cape, wig: cell.wig, mustache: cell.mustache, mouthStyle: cell.mouthStyle,
+          armsFrom: cell.armsFrom, eyesFrom: cell.eyesFrom,
           width: cellSize, height: cellSize,
         });
         const p = path.join(tmpDir, `c${i}_${k}.png`);

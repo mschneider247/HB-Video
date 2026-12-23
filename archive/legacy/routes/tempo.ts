@@ -10,6 +10,7 @@ import { aspectRatioDims } from "../utils/composite";
 import { mulberry32, pick } from "../utils/rng";
 import { loadAssetPools, pickRandomModel, RandomModel } from "../utils/autoModel";
 import { busyGuard } from "../utils/busyGuard";
+import { DEFAULT_CTA } from "../constants";
 
 const router = Router();
 
@@ -201,6 +202,11 @@ router.post("/api/tempo-reel", busyGuard, async (req, res) => {
     seed?: number;
   };
 
+  // texts[2] is the CTA slot (stays on screen — see textDefs below); falls
+  // back to the site default so every reel ends on a call to action.
+  const resolvedTexts = [...texts];
+  if (!resolvedTexts[2]?.trim()) resolvedTexts[2] = DEFAULT_CTA;
+
   // Map tempoLevel 1-5 → how fast the reel gets at the end. Raised across the
   // board — the old floor (down to 0.018s = ~55 cuts/sec at level 5, 0.05s =
   // 20/sec even at the "default" level 3) flashed by too fast to register
@@ -233,7 +239,7 @@ router.post("/api/tempo-reel", busyGuard, async (req, res) => {
 
   // Cache key: everything that affects the rendered pixel output
   const comboKey = (c: TempoCombo) =>
-    `${c.monster}|${c.mood}|${c.eyeState}|${c.bgColor}|${c.backgroundImage ?? ""}|${c.clothing.join(",")}|${c.cape ?? ""}|${c.wig ?? ""}|${c.bottom ?? ""}|${c.mustache ?? ""}`;
+    `${c.monster}|${c.mood}|${c.eyeState}|${c.bgColor}|${c.backgroundImage ?? ""}|${c.clothing.join(",")}|${c.cape ?? ""}|${c.wig ?? ""}|${c.bottom ?? ""}|${c.mustache ?? ""}|${c.base ?? ""}|${c.mainHand ?? ""}|${c.armsFrom ?? ""}|${c.eyesFrom ?? ""}`;
 
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "tempo-"));
 
@@ -256,6 +262,8 @@ router.post("/api/tempo-reel", busyGuard, async (req, res) => {
         base: combo.base,
         mainHand: combo.mainHand,
         mustache: combo.mustache,
+        armsFrom: combo.armsFrom,
+        eyesFrom: combo.eyesFrom,
         width,
         height,
       });
@@ -281,9 +289,9 @@ router.post("/api/tempo-reel", busyGuard, async (req, res) => {
 
     // Text animation definitions (filtered to non-empty text)
     const textDefs: Array<{ text: string; style: number; startT: number; dur: number; color: string; angle: number; fontSize: number }> = [
-      { text: String(texts[0] ?? ""), style: style1,  startT: duration * 0.18, dur: Math.min(2.2, duration * 0.82), color: pickedColors[0], angle: angles[0], fontSize: Math.round(width * 0.105) },
-      { text: String(texts[1] ?? ""), style: style2,  startT: duration * 0.50, dur: Math.min(2.2, duration * 0.50), color: pickedColors[1], angle: angles[1], fontSize: Math.round(width * 0.105) },
-      { text: String(texts[2] ?? ""), style: 3,        startT: duration * 0.76, dur: duration * 0.24,               color: pickedColors[2], angle: angles[2], fontSize: Math.round(width * 0.135) },
+      { text: String(resolvedTexts[0] ?? ""), style: style1,  startT: duration * 0.18, dur: Math.min(2.2, duration * 0.82), color: pickedColors[0], angle: angles[0], fontSize: Math.round(width * 0.105) },
+      { text: String(resolvedTexts[1] ?? ""), style: style2,  startT: duration * 0.50, dur: Math.min(2.2, duration * 0.50), color: pickedColors[1], angle: angles[1], fontSize: Math.round(width * 0.105) },
+      { text: String(resolvedTexts[2] ?? ""), style: 3,        startT: duration * 0.76, dur: duration * 0.24,               color: pickedColors[2], angle: angles[2], fontSize: Math.round(width * 0.135) },
     ].filter(a => a.text.trim().length > 0);
 
     // Build frame → combo index map

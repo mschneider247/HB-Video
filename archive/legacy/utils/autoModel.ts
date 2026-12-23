@@ -35,6 +35,10 @@ const SLOT_CHANCE: Record<ClothingBucket, number> = {
 };
 const BASE_CHANCE = 0.70;     // skin-color recolor overlay (Base/ folder)
 const MAIN_HAND_CHANCE = 0.90; // held item
+// Body swaps (6.0 Closet ARMS / EYE(S)): borrow a same-size species' arms or
+// eyes. Kept rare so a swap reads as a fun surprise, not the default look.
+const ARMS_SWAP_CHANCE = 0.20;
+const EYES_SWAP_CHANCE = 0.15;
 
 export interface AssetPools {
   validMonsters: Monster[];
@@ -63,7 +67,13 @@ export function loadAssetPools(): AssetPools {
   function loadClothing(size: "Big" | "Small"): string[] {
     const dir = path.join(MONSTERS_DIR, size);
     if (!fs.existsSync(dir)) return [];
-    return fs.readdirSync(dir).filter(f => f.endsWith(".png") && !f.endsWith("Bottom.png") && !f.endsWith("Top.png"));
+    const single = (f: string) => f.endsWith(".png") && !f.endsWith("Bottom.png") && !f.endsWith("Top.png");
+    // Class/ holds the specialization art: paired capes/wigs (handled by
+    // loadPaired) plus single-layer hats/bodies (brainCrown, herbalistHat,
+    // pressedWhite) that slot into the normal buckets via their "Class/" prefix.
+    const classDir = path.join(dir, "Class");
+    const classItems = fs.existsSync(classDir) ? fs.readdirSync(classDir).filter(single).map(f => `Class/${f}`) : [];
+    return [...fs.readdirSync(dir).filter(single), ...classItems];
   }
   function bucketClothing(items: string[]): Record<ClothingBucket, string[]> {
     const b: Record<ClothingBucket, string[]> = { hat: [], chest: [], pants: [], shoes: [], rollerblade: [], beard: [] };
@@ -158,6 +168,9 @@ export interface RandomModel {
   mustache?: string;
   base?: string;
   mainHand?: string;
+  /** Body swaps: same-size donor species whose arms / eyes are drawn instead. */
+  armsFrom?: Monster;
+  eyesFrom?: Monster;
 }
 
 /** Pure — picks a random monster + outfit from already-loaded pools. Always
@@ -235,5 +248,10 @@ export function pickRandomModel(
   const mainHand = mainHandOptions.length > 0 && rng() < MAIN_HAND_CHANCE
     ? pickFresh(mainHandOptions).replace(/\.png$/i, "") : undefined;
 
-  return { monster, mood, bgColor, backgroundImage, clothing, cape, wig, bottom, mustache, base, mainHand };
+  // Rolled last so adding swaps did not reshuffle every other pick for a given seed.
+  const donors = pools.validMonsters.filter(m => m !== monster && isBig(m) === big);
+  const armsFrom = donors.length > 0 && rng() < ARMS_SWAP_CHANCE ? pick(donors, rng) : undefined;
+  const eyesFrom = donors.length > 0 && rng() < EYES_SWAP_CHANCE ? pick(donors, rng) : undefined;
+
+  return { monster, mood, bgColor, backgroundImage, clothing, cape, wig, bottom, mustache, base, mainHand, armsFrom, eyesFrom };
 }

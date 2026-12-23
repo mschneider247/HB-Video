@@ -2,11 +2,7 @@
 
 *Ah, Doctor. You have arrived. Good. The creatures are waiting.*
 
-This is the video pipeline for **HabitBeast** — the gamified habit tracker where real-world consistency powers monster PvP battles. Your laboratory generates the fight scenes.
-
-Two purposes. One pipeline:
-- **In-app fight scenes** — triggered when two players clash inside HabitBeast
-- **Social media content** — fight clips for TikTok and Instagram
+This is the video pipeline for **HabitBeast**, the gamified habit tracker where real-world consistency powers monster PvP battles. Your laboratory makes the videos: the app's own rigged monsters dancing, fighting and swapping limbs, rendered straight to MP4 for TikTok, Instagram and Shorts.
 
 *Come. I will show you everything.*
 
@@ -14,18 +10,26 @@ Two purposes. One pipeline:
 
 ## The Monsters
 
-Six subjects. Each with their own... temperament.
+Ten subjects, all rigged. The roster is read from the app itself, so new arrivals walk in on their own.
 
-| Name | Nature |
-|------|--------|
-| **Frank** | Massively overweight Frankenstein's monster. Slow. Devastating. |
-| **Iggs** | Tiny scrawny cyclops. Fast, erratic, completely unhinged. |
-| **Murk** | Stocky swamp creature. Wide flat head. Enormous mouth. |
-| **Stumbles** | Ragged zombie who cannot stop grinning. Ever. |
-| **Wolf** | Muscular werewolf. Tongue out. Always. |
-| **Wrapps** | Ancient mummy. Single glowing blue eye. Speaks to no one. |
+| Name | Size |
+|------|------|
+| **Franky**, **Howe**, **Murk**, **Biggs**, **Bonder** | Big |
+| **Wrapps**, **Stumbles**, **Iggy**, **Entsy**, **Jimothy** | Small |
 
-Monster image assets live in `../habitBeastMonsters` — a sibling directory. Keep them close.
+The art and the rigs live in the sibling repo `../habitBeast`. Keep it close, and keep its `node_modules` installed.
+
+---
+
+## The Experiments
+
+| | Video | What happens |
+|-|-------|--------------|
+| 🕺 | Move Library | One beast runs through the 48-move library: dances, magic, rides, or a mood's own moves |
+| ⚔️ | Battle Tape | Two beasts fight in the new battle replay style, a move for every action, down to the knockout |
+| 👯 | Squad Dance | The whole roster dances as one: unison, the wave, freestyle, big finish |
+| 🧬 | Limb Lab | Lightning swaps in another beast's arms, legs and eyes. IT'S ALIVE! |
+| 🎲 | D20 Roll | The Home D20 rolls an encounter; your beast reacts |
 
 ---
 
@@ -35,9 +39,10 @@ Monster image assets live in `../habitBeastMonsters` — a sibling directory. Ke
 |-------|-----------|
 | Language | TypeScript 5 + ts-node |
 | Runtime | Node.js (Windows / PowerShell) |
-| Server | Express 5.2 — port 3000 |
-| Compositing | sharp (PNG layer rendering) |
-| Video | ffmpeg via fluent-ffmpeg |
+| Server | Express 5.2, port 3000 |
+| Monsters | The app's own rig code, run in Node (esbuild + CanvasKit) |
+| Scenes | @napi-rs/canvas |
+| Video | ffmpeg |
 
 ---
 
@@ -47,7 +52,7 @@ Monster image assets live in `../habitBeastMonsters` — a sibling directory. Ke
 npm install
 ```
 
-ffmpeg must be installed and on your PATH. [Download here](https://ffmpeg.org/download.html).
+ffmpeg must be installed and on your PATH. [Download here](https://ffmpeg.org/download.html). The `../habitBeast` repo needs `npm install` too: HB-Video borrows its CanvasKit and Skia.
 
 ---
 
@@ -57,13 +62,13 @@ ffmpeg must be installed and on your PATH. [Download here](https://ffmpeg.org/do
 npm run start
 ```
 
-Then open **http://localhost:3000** in your browser. Everything runs through the UI — compose monsters, render blink animations, splice clips, and approve content for posting.
+Then open **http://localhost:3000**. Pick an experiment, add copy if you like, Generate. Reroll until it sings, then Approve: finished videos land in `GoodToGo/`.
 
 ---
 
 ## Architecture
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the full picture — current pipeline, known tech debt, and the path toward Unity-based fight choreography.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the rig bridge, the video types, what stays in sync with the app, and what was retired.
 
 ---
 

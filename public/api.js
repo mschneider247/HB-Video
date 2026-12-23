@@ -1,6 +1,6 @@
-// Thin fetch wrappers — one function per backend endpoint the wizard calls.
-// Every render endpoint returns {success, file, seed} or {error} (or a plain
-// {error} with a non-2xx status, e.g. the busy-guard's 409).
+// Thin fetch wrappers — one per backend endpoint the wizard calls.
+// Every render endpoint returns {success, file, seed, describe} or {error}
+// (or a plain {error} with a non-2xx status, e.g. the busy-guard's 409).
 async function postJson(url, body) {
   const res = await fetch(url, {
     method: "POST",
@@ -12,30 +12,25 @@ async function postJson(url, body) {
   return data;
 }
 
-async function postForm(url, formData) {
-  const res = await fetch(url, { method: "POST", body: formData });
+async function getJson(url) {
+  const res = await fetch(url);
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Upload failed (${res.status})`);
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
   return data;
 }
 
+/** Wizard type id → render endpoint (routes/showcase.ts). */
+const GENERATE_ROUTES = {
+  moves:  "/api/generate/moves",
+  battle: "/api/generate/battle",
+  squad:  "/api/generate/squad",
+  limbs:  "/api/generate/limbs",
+  d20:    "/api/generate/d20",
+};
+
 const Api = {
-  generateSpotlight: (opts) => postJson("/api/generate/spotlight", opts),
-  generateGrid:       (opts) => postJson("/api/generate/grid", opts),
-  generateWalkthrough:(opts) => postJson("/api/generate/walkthrough", opts),
-  generateMontage:    (opts) => postJson("/api/tempo-reel", opts),
-
-  uploadScreenshot: (file) => {
-    const fd = new FormData();
-    fd.append("file", file);
-    return postForm("/api/upload/screenshot", fd);
-  },
-  uploadClip: (file) => {
-    const fd = new FormData();
-    fd.append("file", file);
-    return postForm("/api/upload/clip", fd);
-  },
-
+  generate: (type, opts) => postJson(GENERATE_ROUTES[type], opts),
+  rigRoster: () => getJson("/api/rig-roster"),
   approve: (file) => postJson("/api/approve", { file }),
   reject:  (file) => postJson("/api/reject", { file }),
 };
