@@ -160,3 +160,30 @@ export function moveLabel(name: string): string {
   };
   return special[name] ?? name.replace(/([A-Z])/g, " $1").toUpperCase();
 }
+
+export interface ItemInfo { name: string; slot: string; level: number | null; how: string }
+
+const infoCache = new WeakMap<object, Map<string, ItemInfo>>();
+
+/** A Closet item's display name and how a player earns it (level, ranked wins, a dig milestone …), from the app's catalogs. */
+export function itemInfo(rt: SkiaRuntime, id: string): ItemInfo | null {
+  let map = infoCache.get(rt.rig);
+  if (!map) {
+    map = new Map();
+    for (const value of Object.values(rt.rig.clothing)) {
+      if (!Array.isArray(value)) continue;
+      for (const it of value as any[]) {
+        if (!it || typeof it.id !== "string" || typeof it.slot !== "string" || map.has(it.id)) continue;
+        const level = typeof it.unlockLevel === "number" ? it.unlockLevel : null;
+        const how = level != null ? (level > 0 ? `UNLOCKS LV ${level}` : "STARTER GEAR")
+          : it.rankedWinsRequired ? `${it.rankedWinsRequired} RANKED WINS`
+          : it.friendlyGamesRequired ? `${it.friendlyGamesRequired} FRIENDLY BATTLES`
+          : it.stat ? "DIG REWARD"
+          : "RARE FIND";
+        map.set(it.id, { name: String(it.name ?? it.id), slot: it.slot, level, how });
+      }
+    }
+    infoCache.set(rt.rig, map);
+  }
+  return map.get(id) ?? null;
+}

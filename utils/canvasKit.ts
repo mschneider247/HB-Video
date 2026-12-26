@@ -42,6 +42,9 @@ export function easeOutBack(t: number): number {
 }
 export const easeOutCubic = (t: number) => 1 - Math.pow(1 - clamp01(t), 3);
 export const easeInCubic = (t: number) => Math.pow(clamp01(t), 3);
+export const easeOutExpo = (t: number) => { const x = clamp01(t); return x >= 1 ? 1 : 1 - Math.pow(2, -10 * x); };
+export const easeInOutCubic = (t: number) => { const x = clamp01(t); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+export const easeInOutQuint = (t: number) => { const x = clamp01(t); return x < 0.5 ? 16 * x ** 5 : 1 - Math.pow(-2 * x + 2, 5) / 2; };
 
 // ---- images ----
 const imageCache = new Map<string, Promise<Image>>();

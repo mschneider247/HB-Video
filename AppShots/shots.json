@@ -1,0 +1,44 @@
+{
+  "screen": [1080, 2424],
+  "source": "HabitBeast 6.2.1 (production JS bundle via Metro) on the Pixel_10 emulator, account Iggs (lvl 62). Coordinates are capture px; tap.t and trimStart are seconds into the file. No Profile footage: that screen shows the account email.",
+  "shots": [
+    { "id": "chem-home", "file": "chem-home.mp4", "kind": "home", "lab": "chem", "card": [194, 288, 692, 974] },
+    { "id": "bio-home", "file": "bio-home.mp4", "kind": "home", "lab": "bio", "card": [194, 288, 692, 974] },
+    { "id": "steam-home", "file": "steam-home.mp4", "kind": "home", "lab": "steam", "card": [194, 288, 692, 974] },
+
+    { "id": "chem-habit-breakfast", "file": "chem-habit-breakfast.mp4", "kind": "habit", "lab": "chem",
+      "card": [194, 2, 692, 923], "tap": { "x": 634, "y": 1500, "t": 1.48 } },
+    { "id": "chem-habit-planks", "file": "chem-habit-planks.mp4", "kind": "habit", "lab": "chem",
+      "card": [194, 288, 692, 974], "tap": { "x": 296, "y": 1732, "t": 2.1 } },
+    { "id": "chem-habit-wallsquats", "file": "chem-habit-wallsquats.mp4", "kind": "habit", "lab": "chem",
+      "card": [194, 30, 692, 925], "tap": { "x": 700, "y": 1180, "t": 1.9 } },
+    { "id": "bio-habit-stretch", "file": "bio-habit-stretch.mp4", "kind": "habit", "lab": "bio",
+      "card": [194, 288, 692, 974], "tap": { "x": 358, "y": 1537, "t": 1.0 } },
+    { "id": "bio-habit-vitamins", "file": "bio-habit-vitamins.mp4", "kind": "habit", "lab": "bio",
+      "card": [194, 288, 692, 974], "tap": { "x": 540, "y": 2006, "t": 1.0 } },
+    { "id": "steam-habit-deadhang", "file": "steam-habit-deadhang.mp4", "kind": "habit", "lab": "steam",
+      "card": [194, 288, 692, 974], "tap": { "x": 742, "y": 1162, "t": 1.0 } },
+
+    { "id": "chem-bounty", "file": "chem-bounty.mp4", "kind": "bounty", "lab": "chem", "chip": [705, 1758, 137, 124] },
+    { "id": "bio-mimic-chase", "file": "bio-mimic-chase.mp4", "kind": "mimic", "lab": "bio", "trimStart": 5.3 },
+    { "id": "chem-battletape", "file": "chem-battletape.mp4", "kind": "battle", "lab": "chem", "trimStart": 18.5 },
+    { "id": "steam-battletape", "file": "steam-battletape.mp4", "kind": "battle", "lab": "steam", "trimStart": 10.0 },
+    { "id": "steam-occulith-tape", "file": "steam-occulith-tape.mp4", "kind": "battle", "lab": "steam", "trimStart": 8.8 },
+    { "id": "chem-closet", "file": "chem-closet.mp4", "kind": "closet", "lab": "chem", "trimStart": 24.0 },
+
+    { "id": "chem-d20-taperoom", "file": "chem-d20-taperoom.mp4", "kind": "d20", "lab": "chem" },
+    { "id": "chem-d20-parched", "file": "chem-d20-parched.mp4", "kind": "d20", "lab": "chem" },
+    { "id": "chem-d20-bounty", "file": "chem-d20-bounty.mp4", "kind": "d20", "lab": "chem" },
+    { "id": "bio-d20-gossip", "file": "bio-d20-gossip.mp4", "kind": "d20", "lab": "bio" },
+    { "id": "bio-d20-mimic", "file": "bio-d20-mimic.mp4", "kind": "d20", "lab": "bio" },
+    { "id": "bio-d20-storytime", "file": "bio-d20-storytime.mp4", "kind": "d20-storytime", "lab": "bio",
+      "note": "The Story Time card names a real book; kept out of the d20 kind so it never lands in an ad by chance." },
+    { "id": "steam-d20-wardrobe", "file": "steam-d20-wardrobe.mp4", "kind": "d20", "lab": "steam" },
+    { "id": "chem-bounty-ruck", "file": "chem-bounty-ruck.mp4", "kind": "bountylog", "lab": "chem" },
+    { "id": "chem-bounty-claimed", "file": "chem-bounty-claimed.mp4", "kind": "bountyclaim", "lab": "chem",
+      "note": "Stock Android alert; off-brand next to the lab UI." },
+    { "id": "steam-quickfight", "file": "steam-quickfight.mp4", "kind": "quickfight", "lab": "steam" },
+    { "id": "steam-occulith", "file": "steam-occulith.mp4", "kind": "challenge", "lab": "steam" },
+    { "id": "steam-dig", "file": "steam-dig.mp4", "kind": "dig", "lab": "steam" }
+  ]
+}

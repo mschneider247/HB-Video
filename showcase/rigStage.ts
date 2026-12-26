@@ -27,11 +27,13 @@ export function rigScaleFor(heroWidth: number): number {
   return Math.min(1, 640 / Math.max(1, heroWidth));
 }
 
-/** The lab backdrop, rendered once (its brightness filter is too slow to run per frame). */
-export async function labBackdrop(lab: LabStyle, W: number, H: number, brightness = 2.1): Promise<Canvas> {
+/** The lab backdrop, rendered once (its brightness filter is too slow to run per frame).
+ *  `supersample` > 1 renders it larger so a zooming camera keeps it crisp;
+ *  draw it with drawImage(c, 0, 0, W, H). */
+export async function labBackdrop(lab: LabStyle, W: number, H: number, brightness = 2.1, supersample = 1): Promise<Canvas> {
   const img = await loadImageCached(LAB_BACKDROP[lab]);
-  const c = createCanvas(W, H);
-  drawLabBackdrop(c.getContext("2d"), img, 0, 0, W, H, brightness);
+  const c = createCanvas(Math.round(W * supersample), Math.round(H * supersample));
+  drawLabBackdrop(c.getContext("2d"), img, 0, 0, c.width, c.height, brightness);
   return c;
 }
 

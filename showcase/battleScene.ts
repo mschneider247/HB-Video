@@ -24,6 +24,8 @@ import { RigLayer } from "../rig/layer";
 import { randomOutfit, rigRoster, findMonster, RigMonster } from "../rig/outfits";
 import { boxTop, groundY, rigScaleFor, drawFloorLight, drawHeader, drawCtaBeat } from "./rigStage";
 import type { Segment } from "./encode";
+import { Camera } from "./camera";
+import { drawSticker } from "./popups";
 
 /** BATTLE_COLORS / _CHEM / _BIO from the app's theme.ts (the lab's forge palette). */
 const PALETTES: Record<LabStyle, { primary: string; danger: string; accent: string; background: string; border: string }> = {
@@ -52,6 +54,8 @@ export interface BattleSceneOpts {
   left?: string; right?: string;
   lab?: LabStyle;
   turns: number;
+  /** Move playback speed (1 = the app's timing). */
+  tempo?: number;
   headline?: string; subtext?: string; cta?: string;
 }
 
@@ -60,8 +64,9 @@ interface Fighter {
   spec: string; tier: number; cx: number;
 }
 
-export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { describe: string }> {
+export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { describe: string; lab: LabStyle }> {
   const { W, H, fps, rng } = o;
+  const tempo = o.tempo ?? 1;
   const rt = await loadAppRig();
   const { rig } = rt;
   registerFonts();
@@ -81,7 +86,7 @@ export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { 
     const outfit = randomOutfit(rt, m.id, rng, { used, ride: "none" });
     return {
       side, monster: m, holding: !!outfit.mainHand,
-      actor: RigActor.create(rt, { monsterId: m.id, outfit, facing: side === "left" ? 1 : -1, mood: "okay", seed: o.seed + seedOff, fps }),
+      actor: RigActor.create(rt, { monsterId: m.id, outfit, facing: side === "left" ? 1 : -1, mood: "okay", seed: o.seed + seedOff, fps, tempo }),
       spec: pick(SPEC_IDS, rng), tier: 1 + Math.floor(rng() * 3),
       cx: side === "left" ? L.leftX : L.rightX,
     };
@@ -146,7 +151,7 @@ export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { 
   const INTRO = 0.6;
   F.left.actor.play(tauntL, INTRO);
   F.right.actor.play(tauntR, INTRO + TAUNT_STAGGER);
-  const preDur = Math.max(PRE_MIN, Math.max(tauntL.duration / 1000, tauntR.duration / 1000 + TAUNT_STAGGER) + 0.4);
+  const preDur = Math.max(PRE_MIN / tempo, Math.max(F.left.actor.secs(tauntL), F.right.actor.secs(tauntR) + TAUNT_STAGGER) + 0.4);
   let cursor = INTRO + preDur;
   const hp: Record<Side, number> = { left: maxHP, right: maxHP };
   const sh: Record<Side, number> = { left: 0, right: 0 };
@@ -158,9 +163,9 @@ export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { 
     const move = (spec ? rig.battle.buildBattleMove(spec) : rig.moves.RIG_MOVES.punch) as RigMove & { release?: number };
     const at = cursor + 0.05;
     fighter.actor.play(move, at);
-    const release = (move.release ?? 350) / 1000;
+    const release = (move.release ?? 350) / 1000 / tempo;
     const offensive = s.type === "attack" || s.type === "special";
-    const impact = offensive ? release + TRAVEL : release;
+    const impact = offensive ? release + TRAVEL / tempo : release;
     // Apply the turn's numbers (shield soaks damage first).
     const target = other(s.actor);
     if (s.damage > 0) {
@@ -173,7 +178,7 @@ export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { 
     if (s.heal > 0) hp[s.actor] = Math.min(maxHP, hp[s.actor] + s.heal);
     if (s.shield > 0) sh[s.actor] += s.shield;
     if (i === script.length - 1) hp[target] = 0;
-    const dur = Math.max(TURN_MIN, move.duration / 1000 + 0.35, impact + 1.0);
+    const dur = Math.max(TURN_MIN / tempo, fighter.actor.secs(move) + 0.3, impact + 0.9);
     turns.push({ ...s, at, dur, release, impact, hp: { ...hp }, sh: { ...sh } });
     cursor += dur;
   });
@@ -182,7 +187,7 @@ export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { 
   const defeat = rig.idle.pickRigBeat(rig.idle.RIG_DEFEAT, F[loser].holding, rng) as RigMove;
   F[winner].actor.play(victory, outcomeAt + 0.2);
   F[loser].actor.play(defeat, outcomeAt + 0.2 + TAUNT_STAGGER);
-  const outcomeDur = Math.max(1.8, Math.max(victory.duration, defeat.duration + TAUNT_STAGGER * 1000) / 1000 + 0.6);
+  const outcomeDur = Math.max(1.6, Math.max(F[winner].actor.secs(victory), F[loser].actor.secs(defeat) + TAUNT_STAGGER) + 0.5);
   const endAt = outcomeAt + outcomeDur;
   const ctaSec = o.cta?.trim() ? 1.9 : 0;
   const totalSec = endAt + ctaSec;
@@ -197,7 +202,16 @@ export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { 
 
   // ---- art ----
   const backdrop = await battleBackdrop(lab, W, H, pal.background);
-  const layer = new RigLayer(rt, W, H, rigScaleFor(L.fighterW));
+  // Camera: leans toward each target and kicks when a hit lands (harder on a crit).
+  const cam = new Camera(W, H, [{ t: 0, zoom: 1.0 }, { t: INTRO + preDur, zoom: 1.04 }]);
+  for (const tu of turns) {
+    const target = tu.actor === "left" ? 1 : -1;
+    cam.key({ t: tu.at + tu.impact, zoom: 1.07, x: W / 2 + target * W * 0.035, y: L.feetY - L.fighterW * 0.45, ease: "inOut" });
+    if (tu.damage > 0) cam.punch(tu.at + tu.impact, tu.crit ? 0.12 : 0.045, tu.crit ? 0.6 : 0.35);
+  }
+  cam.key({ t: outcomeAt + 0.3, zoom: 1.0, ease: "out" });
+  const layer = new RigLayer(rt, W, H, rigScaleFor(L.fighterW * cam.maxZoom));
+  const catNames: Record<string, string> = rig.collections.CATEGORY_NAMES ?? {};
   const ground: Record<Side, number> = { left: groundY(rt, F.left.monster.id), right: groundY(rt, F.right.monster.id) };
   const headline = o.headline?.trim() || "BATTLE REPLAYS";
   const subtext = o.subtext?.trim() || "A unique move for every action";
@@ -208,9 +222,11 @@ export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { 
 
   return {
     frames,
+    lab,
     describe: `${F.left.monster.name} vs ${F.right.monster.name} (${lab}) · ${turns.map(t => t.name).join(" → ")} · ${F[winner].monster.name} wins`,
     async draw(ctx: SKRSContext2D, f: number) {
       const t = f / fps;
+      const cs = cam.at(t);
       // Which stop the tape is on, and the turn playing now.
       let stop = 0;
       turns.forEach((tu, i) => { if (t >= tu.at - 0.05) stop = i + 1; });
@@ -224,38 +240,56 @@ export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { 
         if (k > 0 && k < 0.35) shake = Math.sin(k * 90) * unit * 0.012 * (1 - k / 0.35);
       }
 
+      // The arena (backdrop, fighters, sparks, panels, numbers) rides the camera; the chrome (title, cards, tape) stays put.
+      ctx.save();
+      cam.apply(ctx, cs);
       ctx.drawImage(backdrop, 0, 0);
-      if (t < endAt) {
-        drawHeader(ctx, W, H, t, headline, subtext);
-        drawTitleBar(ctx, L, t, stop, turns.length, pal);
-      }
       for (const s of ["left", "right"] as Side[]) drawFloorLight(ctx, F[s].cx + shake, L.feetY, L.fighterW, lab, 0.8);
+      ctx.restore();
 
       // Fighters (the loser dims a touch at the end, as the app fades it).
       layer.begin();
       for (const s of ["left", "right"] as Side[]) {
         const fx = F[s];
-        layer.draw(fx.actor, t, fx.cx - L.fighterW / 2 + shake, boxTop(L.feetY, L.fighterW, ground[s]), L.fighterW);
+        const [x, y] = cam.pt(cs, fx.cx - L.fighterW / 2 + shake, boxTop(L.feetY, L.fighterW, ground[s]));
+        layer.draw(fx.actor, t, x, y, cam.len(cs, L.fighterW));
       }
       layer.composite(ctx);
 
+      ctx.save();
+      cam.apply(ctx, cs);
       // Sparks: a comet from actor to target, then a burst where it lands.
       if (cur && (cur.type === "attack" || cur.type === "special")) {
         drawSpark(ctx, L, F, cur, t, catColors[cur.category] ?? typeColors[cur.type] ?? "#fff", unit);
       }
 
-      // Fighter panels: name, class chip, HP bar with the damage ghost.
+      // Numbers off the monsters.
+      if (cur) drawPops(ctx, L, F, cur, t, unit);
+      ctx.restore();
+
+      // Fighter panels: name, class chip, HP bar with the damage ghost (UI: stays put).
       for (const s of ["left", "right"] as Side[]) {
         const fx = F[s];
         const { shown, ghost, shield } = hpView(s, t, turns, hpAt, shAt, maxHP);
         drawFighterPanel(ctx, L, s, fx.monster.name, specLabel(fx), specColor(fx), shown, ghost, shield, maxHP, pal, unit);
       }
 
-      // Numbers off the monsters.
-      if (cur) drawPops(ctx, L, F, cur, t, unit);
+      if (t < endAt) {
+        drawHeader(ctx, W, H, t, headline, subtext);
+        drawTitleBar(ctx, L, t, stop, turns.length, pal);
+      }
 
       // One turn card at a time, crossfading.
       drawCards(ctx, L, turns, t, stop, F, typeColors, catColors, pal, unit);
+      // Ze first move says where moves come from: ze player's habits.
+      if (turns.length) {
+        const t0 = turns[0];
+        const cat = (catNames[t0.category] ?? t0.category).toUpperCase();
+        drawSticker(ctx, {
+          x: t0.actor === "left" ? L.margin + L.cardW * 0.6 : L.W - L.margin - L.cardW * 0.6, y: L.cardY + L.cardH + unit * 0.012,
+          text: `POWERED BY YOUR ${cat} HABITS`, t: t - t0.at - 0.35, life: Math.min(2.2, t0.dur + 0.3), unit, tilt: t0.actor === "left" ? -3 : 3, size: 34, paper: "#FFE566",
+        });
+      }
 
       // The tape.
       const marks = turns.map(tu => ({ side: tu.actor, color: typeColors[tu.type] ?? TEXT_DIM, weight: Math.sqrt((tu.damage + tu.heal + tu.shield) / maxMoved), crit: tu.crit, missed: tu.missed }));
@@ -412,11 +446,12 @@ function drawSpark(ctx: SKRSContext2D, L: Layout, F: Record<Side, Fighter>, tu: 
   const k = t - (tu.at + tu.release);
   if (k < 0) return;
   const rand = mulberry32(Math.round(tu.at * 1000));
+  const travel = tu.impact - tu.release;
   ctx.save();
   ctx.globalCompositeOperation = "lighter";
-  if (k < TRAVEL) {
+  if (k < travel) {
     // Ease in: it leaves slowly and slams in.
-    const p = (k / TRAVEL) ** 2;
+    const p = (k / travel) ** 2;
     const x = from[0] + (to[0] - from[0]) * p, y = from[1] + (to[1] - from[1]) * p - Math.sin(p * Math.PI) * unit * 0.05;
     for (let i = 0; i < 7; i++) {
       const q = Math.max(0, p - i * 0.035);
@@ -430,8 +465,8 @@ function drawSpark(ctx: SKRSContext2D, L: Layout, F: Record<Side, Fighter>, tu: 
       ctx.beginPath(); ctx.arc(tx, ty, r * 2, 0, Math.PI * 2); ctx.fill();
     }
     void x; void y;
-  } else if (!tu.missed && k < TRAVEL + 0.5) {
-    const b = (k - TRAVEL) / 0.5;
+  } else if (!tu.missed && k < travel + 0.5) {
+    const b = (k - travel) / 0.5;
     const big = tu.crit ? 1.6 : 1;
     // Ring + sparks flying out.
     ctx.strokeStyle = hexA(color, 0.9 * (1 - b));

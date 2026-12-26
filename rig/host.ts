@@ -41,6 +41,8 @@ export interface RigActorSpec {
   idleBlink?: boolean;
   /** The render's frame rate: held-item physics steps once per frame (default 30). */
   fps?: number;
+  /** Playback speed of moves (1 = the app's own timing; 1.25 plays them 25% faster). */
+  tempo?: number;
 }
 
 /** RiggedMonster's SLOT_BONE (drawRig bone ids are looked up at load). */
@@ -84,6 +86,8 @@ export class RigActor {
   private glide: number[] | null = null;
   private lastFrame: number | null = null;
   private readonly fps: number;
+  /** Move playback speed: a move of `duration` ms takes duration / tempo ms on the timeline. */
+  readonly tempo: number;
   private beats: { at: number; ms: number; ease: number; face: { from: number[]; to: number[]; blinks: number } }[] = [];
 
   private constructor(rt: SkiaRuntime, spec: RigActorSpec) {
@@ -98,6 +102,7 @@ export class RigActor {
     this.springs = rig.critter.SPRINGS_UNPRIMED;
     this.flip = false; this.flipShift = 0; this.turnShift = 1; this.restMouth = 0; this.restEye = 0;
     this.fps = spec.fps ?? 30;
+    this.tempo = Math.max(0.25, Math.min(4, spec.tempo ?? 1));
   }
 
   /** Loads the monster's parts and outfit (synchronous decode; Node has the files on disk). */
@@ -254,12 +259,18 @@ export class RigActor {
     return move;
   }
 
+  /** Seconds `move` lasts on this actor's timeline (its duration at this tempo). */
+  secs(move: RigMove): number {
+    return move.duration / 1000 / this.tempo;
+  }
+
   /** The move playing at `t`, and its local clock in ms (null = resting). */
   private active(t: number): { move: RigMove | null; ms: number } {
     let cur: Scheduled | null = null;
     for (const s of this.timeline) { if (s.at <= t) cur = s; else break; }
-    if (cur && (t - cur.at) * 1000 < cur.move.duration) return { move: cur.move, ms: (t - cur.at) * 1000 };
-    const busyUntil = cur ? cur.at + cur.move.duration / 1000 : -1;
+    const ms = cur ? (t - cur.at) * 1000 * this.tempo : 0;
+    if (cur && ms < cur.move.duration) return { move: cur.move, ms };
+    const busyUntil = cur ? cur.at + this.secs(cur.move) : -1;
     const blink = this.blinks.find(b => b <= t && t < b + 0.14 && b > busyUntil);
     if (blink !== undefined) return { move: this.rt.rig.moves.RIG_BLINK, ms: (t - blink) * 1000 };
     return { move: null, ms: 0 };
@@ -267,7 +278,7 @@ export class RigActor {
 
   /** Seconds until the actor's last scheduled move ends. */
   get busyUntil(): number {
-    return this.timeline.reduce((m, s) => Math.max(m, s.at + s.move.duration / 1000), 0);
+    return this.timeline.reduce((m, s) => Math.max(m, s.at + this.secs(s.move)), 0);
   }
 
   /**

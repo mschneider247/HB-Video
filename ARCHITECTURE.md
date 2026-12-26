@@ -36,19 +36,27 @@ replaced it is retired too (see [Retired](#retired-dec-2026)).
 | File | Purpose |
 |------|---------|
 | `server.ts` | Thin Express bootstrap: static serving, output folders, mounts `routes/assets.ts` and `routes/showcase.ts`. |
-| `routes/showcase.ts` | The video types (`POST /api/generate/{moves,battle,squad,limbs,d20}`) at full 1080p in 9:16 / 1:1 / 16:9, plus `GET /api/rig-roster` (live rigs, labs, move sets) for the wizard's pickers. Every render returns `{file, seed, describe}`. |
+| `routes/showcase.ts` | The video types (`POST /api/generate/{moves,battle,squad,limbs,d20}`) at full 1080p in 9:16 / 1:1 / 16:9, plus `GET /api/rig-roster` (live rigs, labs, move sets, AppShots count) for the wizard's pickers. Wraps each scene in the phone opener / outro when AppShots has footage (per-type hook copy in `FRAME_COPY`). Every render returns `{file, seed, describe, speed, framed}`. |
 | `routes/assets.ts` | Review flow: `GET /api/goodtogo`, `POST /api/approve` (Generated/ → GoodToGo/), `POST /api/reject`. |
 | `rig/appRig.ts` | **The bridge.** Bundles the app's rig + constants modules with esbuild into `.cache/appRig.cjs` (rebuilt when anything under `src/components/monster/rig`, `src/constants` or `src/types` is newer), with shims for React Native, Reanimated, Firebase and AsyncStorage, and image `require`s turned into absolute file paths. `loadAppRig()` boots CanvasKit, wires RN Skia's web `JsiSkApi` in as `@shopify/react-native-skia`, and returns `{CanvasKit, Skia, rig}` (rig = namespaces: `draw`, `moves`, `battle`, `idle`, `rigs`, `outfit`, `clothing`, `monsters`, `actions`, `specs`, ...). |
-| `rig/host.ts` | `RigActor`: a Node port of the host logic in the app's `RiggedMonster.tsx`: loads one monster + outfit (layer order, sleeves, arm drawings, eye states, mouths, shadows, boards / blades, donor limbs and eyes, critters), schedules moves on a timeline (`play`, `playNamed`), seeded idle blinks and critter beats, held-item physics stepped on a fixed frame grid, and `draw(canvas, t, x, y, width)` → the app's `drawRig`. |
+| `rig/host.ts` | `RigActor` (with `tempo`: moves play faster; `secs(move)` is the sped-up length): a Node port of the host logic in the app's `RiggedMonster.tsx`: loads one monster + outfit (layer order, sleeves, arm drawings, eye states, mouths, shadows, boards / blades, donor limbs and eyes, critters), schedules moves on a timeline (`play`, `playNamed`), seeded idle blinks and critter beats, held-item physics stepped on a fixed frame grid, and `draw(canvas, t, x, y, width)` → the app's `drawRig`. |
 | `rig/layer.ts` | `RigLayer`: an RGBA CanvasKit surface the actors draw into, then unpremultiplied and composited onto the napi canvas frame (optionally at a lower internal scale). |
-| `rig/outfits.ts` | `rigRoster` (the app's live rigs), `wardrobeFor` (every Closet item the app has art for on a monster), `randomOutfit` (seeded fits, incl. rides and rare limb / eye swaps), `moveLabel` (`tPose` → "T-POSE"). |
-| `showcase/movesScene.ts` | 🕺 Move Library: one monster, N moves from a set (dances / magic / rides / whole library / a mood's pool), each named on a card. |
-| `showcase/battleScene.ts` | ⚔️ Battle Tape: a scripted, seeded fight in the 6.2 replay style (see below). |
-| `showcase/squadScene.ts` | 👯 Squad Dance: up to all 10 species in rows (Bigs back, Smalls front): unison dance → the wave → freestyle → big finish. |
-| `showcase/limbScene.ts` | 🧬 Limb Lab: lightning zaps swap in same-size donors' arms, legs, eyes one at a time; the chimera dances ("IT'S ALIVE!"). |
-| `showcase/d20Scene.ts` | 🎲 D20 Roll: the Home D20 in a lab skin (or all three); the rigged monster watches and reacts with a library move; the lab assistant comments. |
-| `showcase/rigStage.ts` | Shared scene pieces: ground line / art-box placement (`groundY`, `boxTop`), pre-rendered lab backdrop, floor light, move card, header, flash, reveal banner, CTA beat. |
-| `showcase/encode.ts` | `Segment` (frames + draw) and `encodeSegments` (segments → MP4 with flash cuts). |
+| `rig/outfits.ts` | `rigRoster` (the app's live rigs), `wardrobeFor` (every Closet item the app has art for on a monster), `randomOutfit` (seeded fits, incl. rides and rare limb / eye swaps), `moveLabel` (`tPose` → "T-POSE"), `itemInfo` (a Closet item's name + how it unlocks: "UNLOCKS LV 12", "DIG REWARD"...). |
+| `showcase/movesScene.ts` | 🕺 Move Library: one monster, N moves from a set (dances / magic / rides / whole library / a mood's pool), each named on a card; it levels up between moves (habit toast → XP bar → LEVEL UP) and each level reveals the next player background (Closet `BACKGROUND_CATALOG`). |
+| `showcase/battleScene.ts` | ⚔️ Battle Tape: a scripted, seeded fight in the 6.2 replay style (see below); the camera leans toward each target and kicks on hits (harder on crits); the first move carries a "POWERED BY YOUR <CATEGORY> HABITS" sticker. |
+| `showcase/squadScene.ts` | 👯 Squad Dance: up to all 10 species in rows (Bigs back, Smalls front): roll call → dance-off (every beast a different dance, camera pans the line) → the wave → switch + two spotlight solos → big finish (each a different pose). |
+| `showcase/limbScene.ts` | 🧬 Limb Lab: lightning zaps swap in same-size donors' arms, legs, eyes one at a time ("IT'S ALIVE!"), then a level-up dress-up from the Closet (poofs + item stickers), a dance, and an exit: rolls off on blades / board or walks off. |
+| `showcase/d20Scene.ts` | 🎲 D20 Roll: the Home D20 in a lab skin (or all three); the monster reacts with a library move; nat 1 → the die sprouts teeth and runs (the app's mimic: caught = free reroll, or it escapes); nat 20 → brain slugs rain into the jar and the outro shows the bounty. Returns `outcome`. |
+| `showcase/rigStage.ts` | Shared scene pieces: ground line / art-box placement (`groundY`, `boxTop`), pre-rendered lab backdrop (optionally supersampled for zooms), floor light, move card, header, flash, reveal banner, CTA beat. |
+| `showcase/encode.ts` | `Segment` (frames + draw, `flashIn`) and `encodeSegments` (segments → MP4 with flash cuts; each draw gets `env.prev`, the previous segment's last frame). |
+| `showcase/camera.ts` | `Camera`: keyed pans / zooms (log-space zoom, eased), beat `punch`es, and world→frame mapping so the rig layer draws sharp under zoom (`pt`, `len`, `maxZoom`). |
+| `showcase/popups.ts` | Habit / XP explainer pieces: app-style habit toast (category colours from the app), XP pop, XP bar, LEVEL UP starburst, tap ripple, paper stickers. |
+| `showcase/backgrounds.ts` | Player backgrounds from the Closet catalog, Lanczos-upscaled with the art's floor line on the monster's feet. |
+| `showcase/appShots.ts` | The real-app footage library: `AppShots/shots.json` + captures (stills or recordings, split on first use to `.cache/appshots/`). `pickShot` picks by kind, preferring the scene's lab. |
+| `showcase/phone.ts` | The phone frame: geometry, screen↔frame mapping, body / rim / punch-hole / sheen, content clipped to the screen. |
+| `showcase/appFrame.ts` | Phone bookends: the opener (real habit tap → +XP flies into the monster card → camera dives into the card → the scene) and the outro (scene shrinks into the phone → live Home → CTA; after a nat 20 the camera pushes in on a habit chip carrying the app's bounty badge and the assistant explains). |
+| `showcase/slugs.ts` | Brain slug sprite (cut from the app's jar art), slug rain planner + painter, jar fill frames. |
+| `d20/mimic.ts` | Canvas painter for the app's D20 mimic (teeth, eyes, tongue); pose and timing come live from `@utils/d20Mimic`. |
 | `d20/` | The Home D20, ported from the app: `geometry.ts` + `motion.ts` mirror `src/utils/d20Geometry.ts` / `d20Motion.ts`; `render.ts` ports `src/components/game/d20Render.ts` to canvas with the Steam / Bio / Chem skins (and exports the lab backdrops + accents every scene uses); `encounters.ts` maps faces to encounter titles + assistant lines. |
 | `utils/canvasKit.ts` | napi canvas helpers: fonts (`assets/fonts/`: Bangers, Playfair Display, both OFL), streaming `FrameEncoder`, cover-fit / lab backdrop, pop text. |
 | `utils/labAssistant.ts` | The lab assistant figure + comic speech bubble (port of `habitBeast/store-assets/6.0.0/tools/compose.py`). |
@@ -70,12 +78,33 @@ rolled from the request's seed, so a seed reproduces a video exactly.
 |------|----------|---------|--------|--------|
 | 🕺 Move Library | `/api/generate/moves` | `monster`, `set` (dances, magic, rides, mix, `mood:<mood>`), `count` 2–10, `lab` | ~13–20s | ~1 min |
 | ⚔️ Battle Tape | `/api/generate/battle` | `left`, `right`, `turns` 3–8, `lab` | ~20–25s | ~1.5 min |
-| 👯 Squad Dance | `/api/generate/squad` | `count` 3–10 (or `monsters: [ids]`), `dance`, `lab` | ~14s | ~1.5–2 min |
-| 🧬 Limb Lab | `/api/generate/limbs` | `monster`, `swaps` 1–4, `lab` | ~15s | ~30s |
-| 🎲 D20 Roll | `/api/generate/d20` | `monster`, `skin` (lab / `triple`), `face`, `assistant` | ~7s | ~30s |
+| 👯 Squad Dance | `/api/generate/squad` | `count` 3–10 (or `monsters: [ids]`), `lab` | ~17s | ~2–3 min |
+| 🧬 Limb Lab | `/api/generate/limbs` | `monster`, `swaps` 1–4, `lab` | ~20s | ~1 min |
+| 🎲 D20 Roll | `/api/generate/d20` | `monster`, `skin` (lab / `triple`), `face`, `assistant` | ~8–11s | ~30s |
 
 All take `texts: {headline, subtext, cta}` (blank = the type's default; CTA
-defaults to `socialsin.com`), `aspectRatio` and `seed`.
+defaults to `socialsin.com`), `aspectRatio`, `seed`, `speed` (1 / 1.25 / 1.5 / 2,
+default 1.25: monster action only, explainer popups keep reading pace) and
+`appFrame` (default true). Lengths include the ~2.2s phone opener and ~2.6s outro.
+
+**Phone bookends** need real footage in `AppShots/` (`shots.json` describes each
+capture: `kind`, the `lab` it was shot in, the monster `card` rect, a bounty `chip`,
+the `tap` point and time, `trimStart`). Captured from the app on the emulator (adb
+`screenrecord`; 6.2.1 production JS bundle via Metro, account Iggs). With no Home or
+habit footage the bookends are skipped and each scene keeps its own CTA beat. The
+`.mp4` captures are git-ignored by the root `*.mp4` rule; `shots.json` is tracked.
+
+- `pickShot` prefers footage shot in the scene's own lab (Steam / Chem / Bio), so
+  the phone matches the video's dressing; any lab otherwise.
+- Opener: a `habit` shot (falls back to `home`). Outro: a `bounty` shot after a nat
+  20; else the type's preferred kind (`OUTRO_KIND` in `routes/showcase.ts`: battle →
+  `battle` tape, limblab → `closet`; a nat 1 → `mimic` chase); else `home`.
+- Library-only kinds no scene asks for yet: `d20` (roll popups), `dig`,
+  `quickfight`, `challenge`, `bountylog`, `bountyclaim`. `d20-storytime` is kept
+  apart because its card names a real book.
+- A recording is split into frames only when a render first draws it, and only
+  its first 10s after `trimStart`.
+- Never capture Profile: its header shows the account email.
 
 **Battle Tape** follows `BattleReplayScreen` (the 6.2 "battle tape"): full-body
 fighters facing each other on the lab's forge palette, name / class chip / HP bar
@@ -112,6 +141,10 @@ tape with type-coloured ticks and the playhead. Every turn is a real battle acti
 | Battle replay look + timing (palettes, ghost bar, cards, tape, 1.8s pre-battle, 2s turns, 520ms spark) | `src/screens/battle/BattleReplayScreen.tsx`, `src/components/battle/replay/*`, `theme.ts` | **Copied: keep in sync** (`showcase/battleScene.ts`) |
 | D20 geometry / motion / look, encounter titles | `src/utils/d20*.ts`, `src/constants/diceSkins.ts`, `src/components/game/d20Render.ts`, `src/utils/diceEncounters.ts` | **Copied: keep in sync** (`d20/`) |
 | Lab backdrops | `public/{Steam,Bio,Chem}Lab.png` | Read live |
+| Player backgrounds | `BACKGROUND_CATALOG` + `src/assets/clothing/Background/*.png` | Read live |
+| D20 mimic pose / timing | `src/utils/d20Mimic.ts` | **Run live**; painting ported from `d20MimicRender.ts` (`d20/mimic.ts`) |
+| Bounty badge (gold ring + countdown pill) | `src/components/game/ChipBountyBadge.tsx` | **Copied: keep in sync** (`drawBountyBadge` in `showcase/appFrame.ts`) |
+| App screens in the bookends | the app itself | **Captured** (`AppShots/`): re-shoot when Home changes |
 
 The app repo must have its `node_modules` installed (`canvaskit-wasm`,
 `@shopify/react-native-skia`); HB-Video loads them from there.

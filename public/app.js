@@ -7,19 +7,19 @@
 
 const VIDEO_TYPES = [
   { id: "moves",  icon: "🕺", name: "Move Library",
-    desc: "One rigged monster in its lab runs through moves from the app's 48-move library, each named on a card. Dances, magic, rides (blades or a board) or a mood's own moves.",
+    desc: "One monster runs through moves from the app's 48-move library, leveling up between them: each level-up unlocks a new player background behind it. Dances, magic, rides or a mood's own moves.",
     headline: "48 MOVES", subtext: "Every monster knows every move" },
   { id: "battle", icon: "⚔️", name: "Battle Tape",
-    desc: "Two monsters fight it out in the new battle replay style: a move for every action, hit reactions, HP ghost bars, the scrub-bar tape and a knockout.",
+    desc: "Two monsters fight it out in the battle replay style: a move for every action, hit reactions, HP ghost bars, the scrub-bar tape and a knockout. The camera leans into every hit.",
     headline: "BATTLE REPLAYS", subtext: "A unique move for every action" },
   { id: "squad",  icon: "👯", name: "Squad Dance",
-    desc: "The whole roster on one stage in random Closet fits: a unison dance, the wave, a freestyle, and a big finish.",
-    headline: "SQUAD GOALS", subtext: "All 10 beasts · one rig · 48 moves" },
+    desc: "The roster on one stage in random Closet fits: a roll call, a dance-off where every beast does a different dance, the wave, two solos, and a big finish.",
+    headline: "SQUAD GOALS", subtext: "All 10 beasts · a different dance each" },
   { id: "limbs",  icon: "🧬", name: "Limb Lab",
-    desc: "Lightning zaps swap in another beast's arms, legs and eyes one at a time, then the new creation dances. IT'S ALIVE!",
+    desc: "Lightning zaps swap in another beast's arms, legs and eyes. IT'S ALIVE! Then it levels up, gets dressed from the Closet, dances, and rolls or walks off stage.",
     headline: "LIMB LAB", subtext: "Swap arms, legs & eyes between beasts" },
   { id: "d20",    icon: "🎲", name: "D20 Roll",
-    desc: "The Home D20 in its Steam, Bio or Chem lab skin (or all three) rolls an encounter. Your monster reacts with a real move; the lab assistant weighs in.",
+    desc: "The Home D20 in its Steam, Bio or Chem skin (or all three) rolls an encounter and your monster reacts. A nat 1 sprouts teeth and runs; a nat 20 rains brain slugs and posts a habit bounty.",
     headline: "ROLL ZE D20", subtext: "e.g. 27 encounters. One die." },
 ];
 
@@ -35,6 +35,9 @@ const state = {
   screen: "type", // type | copy | generating | result
   videoType: null,
   aspectRatio: "9:16",
+  speed: 1.25,       // monster action only; popups keep reading pace
+  appFrame: true,    // phone intro + outro from real app captures (AppShots/)
+  appShots: null,    // how many captures the server has (from /api/rig-roster)
   headline: "", subtext: "", cta: "",
   error: null,       // shown on the copy screen (generation failures)
   resultFile: null,  // filename currently staged in Generated/, awaiting approve/discard
@@ -150,6 +153,7 @@ async function loadRoster() {
   try {
     const data = await Api.rigRoster();
     state.roster = data.monsters;
+    state.appShots = typeof data.appShots === "number" ? data.appShots : null;
   } catch (err) {
     state.roster = [];
     state.error = `Couldn't load the app's monster rigs: ${err.message}`;
@@ -217,6 +221,11 @@ function renderCopyScreen(root) {
   if (state.error) wizard.appendChild(errorBanner(state.error));
 
   wizard.appendChild(pillField("Aspect ratio", [["9:16", "9:16 Vertical"], ["1:1", "1:1 Square"], ["16:9", "16:9 Landscape"]], "aspectRatio"));
+  wizard.appendChild(pillField("Speed", [[1, "1× app timing"], [1.25, "1.25×"], [1.5, "1.5×"], [2, "2×"]], "speed", Number));
+  const noShots = state.appShots === 0;
+  wizard.appendChild(checkField(
+    noShots ? "Phone intro + outro (no app captures in AppShots/ yet, so it's skipped)" : "Phone intro + outro: real app footage, habit → XP → monster",
+    state.appFrame, (val) => { state.appFrame = val; }));
   wizard.appendChild(textField("Headline", "headline", `Default: ${type.headline}`));
   wizard.appendChild(textField("Subtext", "subtext", type.id === "d20" ? type.subtext : `Default: ${type.subtext}`));
   wizard.appendChild(textField("Call to action", "cta", "Default: socialsin.com"));
@@ -318,14 +327,15 @@ function renderResultScreen(root) {
 /** The request body for the current type and options. */
 function requestBody() {
   const texts = { headline: state.headline.trim(), subtext: state.subtext.trim(), cta: state.cta.trim() };
-  const base = { texts, aspectRatio: state.aspectRatio, lab: state.lab };
+  const common = { texts, aspectRatio: state.aspectRatio, speed: state.speed, appFrame: state.appFrame };
+  const base = { ...common, lab: state.lab };
   switch (state.videoType) {
     case "moves":  return { ...base, monster: state.monster, set: state.moveSet, count: state.moveCount };
     case "battle": return { ...base, left: state.left, right: state.right, turns: state.turns };
     case "squad":  return { ...base, count: state.squadCount };
     case "limbs":  return { ...base, monster: state.monster, swaps: state.swaps };
     case "d20":    return {
-      texts, aspectRatio: state.aspectRatio, monster: state.monster, skin: state.d20Skin,
+      ...common, monster: state.monster, skin: state.d20Skin,
       face: state.d20Face === "random" ? "random" : Number(state.d20Face), assistant: state.d20Assistant,
     };
   }

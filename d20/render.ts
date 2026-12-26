@@ -90,11 +90,11 @@ export interface D20Assets {
 
 /** Number size in texture space — the disc it sits on is ~270 across. */
 const NUMBER_FONT_SIZE = 190;
-const NUMBER_FONT = `${NUMBER_FONT_SIZE}px "${FONT_PLAYFAIR}"`;
+export const NUMBER_FONT = `${NUMBER_FONT_SIZE}px "${FONT_PLAYFAIR}"`;
 const HOP_RISE = 0.55;
 const HOP_TOWARD = 0.9;
-const HALO_RADIUS = 1.6;
-const NUMBER_OUTLINE_WIDTH = 22;
+export const HALO_RADIUS = 1.6;
+export const NUMBER_OUTLINE_WIDTH = 22;
 
 function buildLabels(): D20Label[] {
   registerFonts();
@@ -137,7 +137,7 @@ export function loadD20Assets(skin: LabStyle): Promise<D20Assets> {
 }
 
 /** Light level → CSS color: 0 is out (embers), 1 the steady glow, above 1 runs white-hot. */
-function lit(c: number[], level: number, alpha: number, ember: number[]): string {
+export function lit(c: number[], level: number, alpha: number, ember: number[]): string {
   let r: number, g: number, b: number;
   if (level <= 1) {
     const t = Math.max(0, level);

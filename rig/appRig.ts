@@ -47,6 +47,7 @@ export * as clothing from '@constants/clothing';
 export * as actions from '@constants/battleActions';
 export * as collections from '@constants/collections';
 export * as specs from '@constants/specializations';
+export * as mimic from '@utils/d20Mimic';
 `;
 
 const STUBBED = /^(react|react-native|react-native-reanimated|react-native-worklets|react-native-gesture-handler|@react-native-firebase\/.*|@react-native-async-storage\/.*)$/;
@@ -63,6 +64,8 @@ module.exports = stub;
 export type AppRig = Record<string, any> & {
   draw: any; cuts: any; cloth: any; geometry: any; anchors: any; moves: any; soft: any; critter: any;
   outfit: any; battle: any; ride: any; idle: any; rigs: any; monsters: any; clothing: any; actions: any; collections: any; specs: any;
+  /** The nat-1 mimic's geometry and pose (src/utils/d20Mimic.ts): pure math, drawn by d20/mimic.ts. */
+  mimic: any;
 };
 
 export interface SkiaRuntime {
@@ -89,7 +92,8 @@ function newestMtime(dir: string): number {
 
 /** Rebuilds the bundle when the app's rig or constants changed since the last build. */
 async function buildBundle(): Promise<void> {
-  const srcStamp = Math.max(newestMtime(RIG_DIR), newestMtime(path.join(APP_SRC, "constants")), newestMtime(path.join(APP_SRC, "types")));
+  const utilStamps = ["d20Mimic.ts", "d20Geometry.ts"].map(f => path.join(APP_SRC, "utils", f)).filter(fs.existsSync).map(f => fs.statSync(f).mtimeMs);
+  const srcStamp = Math.max(newestMtime(RIG_DIR), newestMtime(path.join(APP_SRC, "constants")), newestMtime(path.join(APP_SRC, "types")), ...utilStamps);
   if (fs.existsSync(BUNDLE) && fs.statSync(BUNDLE).mtimeMs > srcStamp && fs.statSync(BUNDLE).mtimeMs > fs.statSync(__filename).mtimeMs) return;
   fs.mkdirSync(CACHE_DIR, { recursive: true });
   // Loaded lazily so the server boots without it when no rig video is asked for.
