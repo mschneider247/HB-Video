@@ -28,7 +28,7 @@ import { loadAssistant, drawAssistantCue, AssistantCue } from "../utils/labAssis
 import type { LabStyle } from "../d20/render";
 import type { Segment } from "./encode";
 import { sfx, cues } from "./sfx";
-import { END_CARD_HOOK } from "../constants";
+import { END_CARD_HOOK, END_CARD_TAG } from "../constants";
 
 export interface FrameCopy {
   /** Opener lines: the habit, then what it does for the beast. */
@@ -259,7 +259,7 @@ export async function buildOutro(o: {
       if (o.cta) {
         drawPopText(ctx, END_CARD_HOOK, { x: L.textX, y: L.textY[0], size: unit * 0.085, maxW: L.textW, appear, color: "#FFFFFF", tilt: -2 });
         drawPopText(ctx, o.cta, { x: L.textX, y: L.textY[1], size: unit * 0.12, maxW: L.textW, appear: appear - 0.4, color: "#FFE566", tilt: -2 });
-        drawPopText(ctx, "GOOGLE PLAY + APP STORE", {
+        drawPopText(ctx, END_CARD_TAG, {
           x: L.textX, y: L.textY[1] + unit * (L.portrait ? 0.1 : 0.12), size: unit * 0.045, maxW: L.textW, appear: appear - 0.8, color: o.accent,
         });
       } else if (o.copy.hook[0]) {
@@ -267,15 +267,14 @@ export async function buildOutro(o: {
         if (o.copy.hook[1]) drawPopText(ctx, o.copy.hook[1], { x: L.textX, y: L.textY[1], size: unit * 0.08, maxW: L.textW, appear: appear - 0.4, color: "#FFE566", tilt: -2 });
       }
       if (bounty) {
-        // Above and below the chip (as the camera sees it), clear of the chip itself; else high on the screen.
+        // Above the chip (as the camera sees it), clear of the chip itself; else high on the screen.
+        // The hour is left to ze assistant's bubble, the slug to the payoff (BOUNTY DONE · +1 BRAIN SLUG).
         const at = (x: number, y: number): [number, number] => {
           const [fx, fy] = screenToFrame(g, x, y);
           return cam && cs ? cam.pt(cs, fx, fy) : [fx, fy];
         };
         const top = chip ? at(chip[0] + chip[2] * 0.45, chip[1] - chip[3] * 1.05) : at(shot.size[0] * 0.5, shot.size[1] * 0.3);
-        const bot = chip ? at(chip[0] + chip[2] * 0.55, chip[1] + chip[3] * 2.0) : at(shot.size[0] * 0.5, shot.size[1] * 0.38);
         drawSticker(ctx, { x: top[0], y: top[1], text: "BOUNTY POSTED!", t: t - HL - 0.2, life: PULL - HL - 0.2, unit, tilt: -5, size: 60 });
-        drawSticker(ctx, { x: bot[0], y: bot[1], text: "FINISH IN 1 HOUR · +1 BRAIN SLUG", t: t - HL - 0.45, life: PULL - HL - 0.45, unit, tilt: 3, size: 40, paper: "#FFE566" });
         if (assistant) drawAssistantCue(ctx, assistant, cue, t, W, H);
       } else if (o.copy.tagline) {
         const [sx, sy] = screenToFrame(g, shot.size[0] * 0.78, shot.size[1] * 0.9);

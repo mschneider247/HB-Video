@@ -10,9 +10,11 @@
 //     and at LV 11 the Doctor's bolts swap in Wrapps' arms (IT'S ALIVE!),
 //     at LV 60 Entsy's legs. He ends as Iggs, LV 62, dancing on his emerald
 //     blades. "short" runs four unlocks for the overview episode.
+//     Light on words (Dec 26): the habit chips, the LV bar and his name tag;
+//     only the two brain swaps get a card. No item names, no dance name.
 //
-// Every level and item name comes from the app's catalogs (itemInfo), and
-// the sounds are the app's own (showcase/sfx.ts).
+// Every level and name comes from the app's catalogs (itemInfo), and the
+// sounds are the app's own (showcase/sfx.ts).
 // ----------------------------------------------------------------
 import { SKRSContext2D, clamp01, easeInOutCubic, easeOutBack, drawPopText } from "../utils/canvasKit";
 import { mulberry32, pick } from "../utils/rng";
@@ -20,7 +22,7 @@ import { LabStyle, skinAccent } from "../d20/render";
 import { loadAppRig } from "../rig/appRig";
 import { RigActor, RigOutfit, RigMove } from "../rig/host";
 import { RigLayer } from "../rig/layer";
-import { rigRoster, rideFor, itemInfo, moveLabel } from "../rig/outfits";
+import { rigRoster, rideFor, itemInfo } from "../rig/outfits";
 import { boxTop, groundY, rigScaleFor, labBackdrop, drawFloorLight, drawMoveCard, drawFlash } from "./rigStage";
 import { playerBackgrounds, renderBackground, drawBackground } from "./backgrounds";
 import { Camera } from "./camera";
@@ -148,7 +150,6 @@ export async function buildLineupScene(o: { W: number; H: number; fps: number; s
       if (t >= PICK) {
         const [nx, ny] = cam.pt(cs, heroSlot.x, heroSlot.feetY - heroSlot.w * 1.32);
         drawSticker(ctx, { x: nx, y: Math.max(H * 0.1, ny), text: heroSlot.name.toUpperCase(), t: t - PICK - 0.1, unit, tilt: -4, size: 72 });
-        drawSticker(ctx, { x: W / 2, y: H * (portrait ? 0.9 : 0.88), text: `${roster.length} SPECIES · ONE IS YOURS`, t: t - PICK - 0.3, unit, tilt: 3, size: 40, paper: "#FFE566" });
       }
       drawFlash(ctx, W, H, (t - PICK) / 0.3, 0.35, "255,240,190");
       void accent;
@@ -349,26 +350,19 @@ export async function buildGlowScene(o: {
           x: portrait ? W / 2 : W * 0.25, y: portrait ? H * 0.19 : H * 0.28, name: b.habit.name, cat: b.habit.cat, xp: b.habit.xp,
           t: t - b.at, life: Math.min(0.9, b.dur), unit, from: i % 2 ? "right" : "left",
         });
-        // What it unlocked, and at which level.
-        const side = i % 2 ? 1 : -1;
-        if (b.zap && b.u.slot === "arms") {
+        // Words only for the lightning: the brain swaps (IT'S ALIVE!, the new legs). The
+        // clothes and the room speak for themselves (poof, iris), with the bar's LV ticking.
+        if (!b.zap) return;
+        if (b.u.slot === "arms") {
           drawMoveCard(ctx, {
             x: portrait ? W / 2 : W * 0.25, y: portrait ? H * 0.3 : H * 0.45, maxW: portrait ? W * 0.84 : W * 0.42, unit,
-            kicker: `LV ${b.level} · WRAPPS ARMS`, title: b.name, accent: "#39FF14", t: t - b.levelAt + 0.05, life: b.dur - 0.25, tilt: -3,
+            kicker: "", title: b.name, accent: "#39FF14", t: t - b.levelAt + 0.05, life: b.dur - 0.25, tilt: -3,
           });
         } else {
-          const px = portrait ? W / 2 + side * W * 0.2 : W * 0.25;
-          const py = portrait ? H * 0.31 : H * 0.45;
-          drawSticker(ctx, { x: px, y: py, text: b.name, t: t - b.levelAt - 0.05, life: b.dur - 0.25, unit, tilt: side * 4, size: 50 });
-          if (b.how) drawSticker(ctx, { x: px + side * unit * 0.04, y: py + unit * 0.065, text: b.how, t: t - b.levelAt - 0.15, life: b.dur - 0.35, unit, tilt: -side * 3, size: 36, paper: "#FFE566" });
+          const side = i % 2 ? 1 : -1;
+          drawSticker(ctx, { x: portrait ? W / 2 + side * W * 0.2 : W * 0.25, y: portrait ? H * 0.31 : H * 0.45, text: b.name, t: t - b.levelAt - 0.05, life: b.dur - 0.25, unit, tilt: side * 4, size: 50 });
         }
       });
-      if (t >= finaleAt) {
-        drawMoveCard(ctx, {
-          x: portrait ? W / 2 : W * 0.25, y: portrait ? H * 0.27 : H * 0.42, maxW: portrait ? W * 0.84 : W * 0.42, unit,
-          kicker: `${HERO.name} · LV ${HERO.level}`, title: moveLabel(danceName), accent, t: t - finaleAt - 0.1, life: finaleDur, tilt: 3,
-        });
-      }
       drawAssistantCue(ctx, assistant, cue, t, W, H);
       void easeOutBack;
     },

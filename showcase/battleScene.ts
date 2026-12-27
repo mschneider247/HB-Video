@@ -58,6 +58,7 @@ export interface BattleSceneOpts {
   turns: number;
   /** Move playback speed (1 = the app's timing). */
   tempo?: number;
+  /** `subtext: ""` leaves the line out. */
   headline?: string; subtext?: string; cta?: string;
   /** The episode's hero on the left, in his own fit (rides come off: blades would roll into the foe). */
   hero?: { monsterId: string; outfit: RigOutfit; name: string; spec?: string; tier?: number };
@@ -68,6 +69,8 @@ export interface BattleSceneOpts {
   heroCategory?: string;
   /** Size of the "POWERED BY YOUR … HABITS" sticker (default 34; 44+ puts it centre stage). */
   stickerSize?: number;
+  /** The "POWERED BY YOUR … HABITS" sticker on the first move (default on; off when the story already said it). */
+  poweredBy?: boolean;
   /** A sticker on the final blow (e.g. where the move came from). */
   finisherSticker?: string;
 }
@@ -237,7 +240,7 @@ export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { 
   const catNames: Record<string, string> = rig.collections.CATEGORY_NAMES ?? {};
   const ground: Record<Side, number> = { left: groundY(rt, F.left.monster.id), right: groundY(rt, F.right.monster.id) };
   const headline = o.headline?.trim() || "BATTLE REPLAYS";
-  const subtext = o.subtext?.trim() || "A unique move for every action";
+  const subtext = o.subtext === undefined ? "A unique move for every action" : o.subtext.trim();
   const specLabel = (f: Fighter) => {
     try { return rig.specs.formatSpecLabel(f.spec, f.tier); } catch { return `${f.spec.toUpperCase()} T${f.tier}`; }
   };
@@ -316,7 +319,7 @@ export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { 
       // One turn card at a time, crossfading.
       drawCards(ctx, L, turns, t, stop, F, typeColors, catColors, pal, unit);
       // Ze first move says where moves come from: ze player's habits.
-      if (turns.length) {
+      if (turns.length && o.poweredBy !== false) {
         const t0 = turns[0];
         const cat = (catNames[t0.category] ?? t0.category).toUpperCase();
         const big = (o.stickerSize ?? 34) >= 44;

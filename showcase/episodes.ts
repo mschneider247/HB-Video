@@ -206,17 +206,28 @@ function sea(from = 20, gain = 0.35): AudioCue {
   return { file: path.join(PEOPLE_FOOTAGE_DIR, "20260916_061321.mp4"), at: 0, from, gain };
 }
 
-/** Someone saying their line. Michael's intros get the name tag. */
+/** What the bite says out loud (the checked line, else Whisper's words), for not saying it twice on screen. */
+const said = (b: Bite) => (b.line ?? b.words.map(w => w.w).join(" ")).toLowerCase();
+
+/** Someone saying their line. Michael's intros get the name tag, minus what the caption already says. */
 function lineShot(k: Kit, b: Bite) {
-  return buildPersonShot({ W: k.W, H: k.H, fps: k.fps, bite: b, nameTag: b.person === "michael" && b.kind === "intro" ? MICHAEL : undefined });
+  let nameTag: PersonShotOpts["nameTag"];
+  if (b.person === "michael" && b.kind === "intro") {
+    const name = said(b).includes("michael") ? "" : MICHAEL.name;
+    const role = said(b).includes("creator") ? "" : MICHAEL.role;
+    if (name || role) nameTag = { name, role };
+  }
+  return buildPersonShot({ W: k.W, H: k.H, fps: k.fps, bite: b, nameTag });
 }
 
-/** The closing person: the end card lands halfway through the line, with at least 1.4 s left to read it. */
+/** The closing person: the end card lands halfway through the line, with at least 1.4 s left to read it.
+ *  It names the stores only when the line doesn't ("…on iOS and Android" mostly does). */
 function closerShot(k: Kit, b: Bite) {
   const w = b.words;
   const mid = w.length ? (w[0].s + w[w.length - 1].e) / 2 : b.duration - 2;
   const at = Math.max(0.6, Math.min(b.duration - 1.4, mid));
-  return buildPersonShot({ W: k.W, H: k.H, fps: k.fps, bite: b, cta: { text: DEFAULT_CTA, at, accent: k.accent } });
+  const stores = !/\b(ios|android)\b/.test(said(b));
+  return buildPersonShot({ W: k.W, H: k.H, fps: k.fps, bite: b, cta: { text: DEFAULT_CTA, at, accent: k.accent, stores } });
 }
 
 /** XP on the app's chip over habit B-roll: the same as logging it on Iggs' phone. */
@@ -234,7 +245,7 @@ function habitShot(k: Kit, b: Bite, seaFrom: number, stickers?: (chipAt: number)
 }
 
 /** Walk logged on Iggs' Home: the sheet's LOG chip, the sheet closes, +XP into his card. */
-function walkLog(k: Kit, hook: [string, string], dive: boolean, flashIn = true) {
+function walkLog(k: Kit, hook: [string, string?], dive: boolean, flashIn = true) {
   const walk = k.shot("bio-habit-walk");
   const from = 0.6;                       // the shot's tap is at 1.3 (after trimStart)
   const tapAt = (walk.tap?.t ?? 1.3) - from;
@@ -257,11 +268,11 @@ async function meet(k: Kit): Promise<Built> {
   const intro = lineShot(k, need(k, "intro"));
   const lineup = await buildLineupScene({ W, H, fps, seed, tempo: TEMPO, lab: k.lab });
   const glow = await buildGlowScene({ W, H, fps, seed, tempo: TEMPO, lab: k.lab, length: "short" });
-  const log = await walkLog(k, ["IT'S A REAL APP", "DO A HABIT · +XP FOR HIM"], false);
+  const log = await walkLog(k, ["IT'S A REAL APP"], false);
   // A taste of the games: real captures, one beat each.
   const games = await Promise.all([
     // The die is tapped at ~3.4s; ROLLED 14 · LAB GOSSIP lands at ~4s.
-    buildPhoneClip({ W, H, fps, lab: k.lab, enter: false, cuts: [{ shot: k.shot("bio-d20-gossip"), from: 3.0, dur: 1.7 }], hook: ["ROLL ZE DAILY D20"] }),
+    buildPhoneClip({ W, H, fps, lab: k.lab, enter: false, cuts: [{ shot: k.shot("bio-d20-gossip"), from: 3.0, dur: 1.7 }], hook: ["ROLL ZE D20"] }),
     buildPhoneClip({ W, H, fps, lab: k.lab, enter: false, cuts: [{ shot: k.shot("chem-battletape"), from: 0.2, dur: 1.4 }], hook: ["BATTLE YOUR FRIENDS"] }),
     buildPhoneClip({ W, H, fps, lab: k.lab, enter: false, cuts: [{ shot: k.shot("steam-dig"), from: 0.5, dur: 1.3 }], hook: ["DIG FOR GEAR"] }),
   ]);
@@ -278,11 +289,11 @@ async function glowup(k: Kit): Promise<Built> {
   const { W, H, fps, seed } = k;
   const open = lineShot(k, need(k, "open"));
   const walk = k.cast.walk ? habitShot(k, k.cast.walk, 45) : null;
-  const log = await walkLog(k, ["EVERY HABIT YOU DO", "LEVELS UP YOUR BEAST"], false);
+  const log = await walkLog(k, ["HABITS GROW YOUR BEAST"], false);
   const glow = await buildGlowScene({ W, H, fps, seed, tempo: TEMPO, lab: k.lab, length: "full" });
   const real = await buildPhoneClip({
     W, H, fps, lab: k.lab, cuts: [{ shot: k.shot("bio-home-lv62"), from: 0.4, dur: 2.2 }],
-    hook: ["THE REAL IGGS", `LV ${HERO.level} · IN THE APP`], lineAt: 0.5,
+    hook: ["SAME BEAST, REAL APP"],
   });
   const outro = closerShot(k, need(k, "closer"));
   const segments: Segment[] = walk ? [open, walk, log, glow, real, outro] : [open, log, glow, real, outro];
@@ -299,7 +310,7 @@ async function fight(k: Kit): Promise<Built> {
   const addFrom = (catalog.tap?.t ?? 10) - 1.5;
   const add = await buildPhoneClip({
     W, H, fps, lab: k.lab, cuts: [{ shot: catalog, from: addFrom, dur: 2.4 }],
-    hook: ["ADD A HABIT", "IT COMES WITH A BATTLE MOVE"], lineAt: 0.5,
+    hook: ["ADD A HABIT, GET A MOVE"],
     taps: [{ x: catalog.tap!.x, y: catalog.tap!.y, at: 1.5 }],
   });
   // Log the swim (pick 30m, tap again to log), then the HABIT COMBO it earned, then into his card.
@@ -309,7 +320,7 @@ async function fight(k: Kit): Promise<Built> {
   const log = await buildPhoneClip({
     W, H, fps, lab: k.lab,
     cuts: [{ shot: swimLog, from: logFrom, dur: 2.2 }, { shot: combo, from: 0.5, dur: 1.5 }],
-    hook: ["LOG ZE SWIM", "+XP · HABIT COMBO!"], lineAt: 2.3,
+    hook: ["LOG ZE SWIM"],                 // the app says HABIT COMBO! itself
     taps: [{ x: 872, y: 1733, at: 2.1 - logFrom }, { x: 872, y: 1733, at: 3.3 - logFrom }],
     dive: true,
     flashIn: true,
@@ -319,7 +330,7 @@ async function fight(k: Kit): Promise<Built> {
     W, H, fps, seed, rng: mulberry32(seed ^ 0xf1647), tempo: TEMPO, lab: k.lab, turns: 3,
     hero: { monsterId: HERO.monsterId, outfit: HERO.outfit, name: HERO.name, spec: HERO.spec, tier: HERO.tier }, winner: "left",
     heroMoves: { first: "daily_splash", finisher: "daily_splash" }, heroCategory: "exercise",
-    headline: "BATTLE YOUR FRIENDS", subtext: "Your habits are your moves", stickerSize: 56,
+    headline: "BATTLE YOUR FRIENDS", subtext: "", poweredBy: false, stickerSize: 56,
     finisherSticker: "KO! FROM HIS SWIM HABIT",
   });
   const outro = closerShot(k, need(k, "closer"));
@@ -332,10 +343,10 @@ async function d20(k: Kit): Promise<Built> {
   const { W, H, fps, seed } = k;
   const intro = lineShot(k, need(k, "intro"));
   const walk = k.cast.walk ? habitShot(k, k.cast.walk, 60) : null;
-  const log = await walkLog(k, ["FINISH A HABIT", "ROLL ZE DAILY D20"], true);
+  const log = await walkLog(k, ["FINISH A HABIT"], true);   // …and the next shot's headline finishes it: ROLL ZE D20
   const roll = await buildD20Scene({
     W, H, fps, mode: k.lab, faces: [20], seed, tempo: TEMPO, monster: HERO.monsterId, outfit: HERO.outfit,
-    headline: "ROLL ZE D20", subtext: "20 FREE ROLLS A DAY", assistant: true, cta: "",
+    headline: "ROLL ZE D20", subtext: "", assistant: true, cta: "",
   });
   const bounty = await buildOutro({
     W, H, fps, lab: k.lab, accent: k.accent, shots: k.shots, rng: mulberry32(seed ^ 0xb0), cta: "",

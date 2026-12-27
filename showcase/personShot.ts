@@ -2,11 +2,11 @@
 // A people shot: a bite of real footage (People/people.json) with what it
 // needs to tell its beat of the story:
 //   - captions of what's said (showcase/captions.ts),
-//   - a name tag ("MICHAEL · MADE HABIT BEAST"),
+//   - a name tag ("MICHAEL · MADE HABIT BEAST", minus what the caption says),
 //   - for habit B-roll, the app's habit chip ticking over the real thing
 //     (SWIM ✓ +XP: the moment a real habit becomes the game),
 //   - paper stickers, and
-//   - the end card (TRAIN YOUR BEAST / habitbeast.com / stores) landing over the
+//   - the end card (TRAIN YOUR BEAST / habitbeast.com / FREE TO PLAY · NO ADS) landing over the
 //     last line, so the closing person *is* the call to action.
 // The voice rides along as the segment's audio, with the app's tick sounds.
 // ----------------------------------------------------------------
@@ -16,7 +16,7 @@ import { captionGroups, drawCaptions } from "./captions";
 import { drawHabitToast, drawSticker, HabitCat } from "./popups";
 import { sfx, cues, AudioCue } from "./sfx";
 import type { Segment } from "./encode";
-import { END_CARD_HOOK } from "../constants";
+import { END_CARD_HOOK, END_CARD_TAG, END_CARD_STORES } from "../constants";
 
 export interface PersonShotOpts {
   W: number; H: number; fps: number;
@@ -26,12 +26,13 @@ export interface PersonShotOpts {
   dur?: number;
   /** Captions for the spoken words (default on when there are words). */
   captions?: boolean;
+  /** Either part may be empty (left out when the caption already says it). */
   nameTag?: { name: string; role: string };
   /** The app's habit chip ticks over the footage at `at`. */
   chip?: { name: string; cat: HabitCat; at: number; xp?: number };
   stickers?: { text: string; at: number; life?: number; x?: number; y?: number; tilt?: number; size?: number; paper?: string }[];
-  /** End card lands at `at` (seconds into the shot). */
-  cta?: { text: string; at: number; accent: string };
+  /** End card lands at `at` (seconds into the shot); `stores` adds iOS + Android when the line doesn't say it. */
+  cta?: { text: string; at: number; accent: string; stores?: boolean };
   /** Background sound under a silent bite (the sea under swim B-roll). */
   ambient?: AudioCue | null;
   flashIn?: boolean;
@@ -80,8 +81,9 @@ export function buildPersonShot(o: PersonShotOpts): Segment & { seconds: number 
 
       if (o.nameTag) {
         const x = portrait ? W * 0.3 : W * 0.2, y = portrait ? H * 0.16 : H * 0.18;
-        drawSticker(ctx, { x, y, text: o.nameTag.name, t: t - 0.25, life: Math.min(dur - 0.2, 3), unit, tilt: -4, size: 58 });
-        drawSticker(ctx, { x: x + unit * 0.06, y: y + unit * 0.085, text: o.nameTag.role, t: t - 0.45, life: Math.min(dur - 0.4, 2.8), unit, tilt: 3, size: 38, paper: "#FFE566" });
+        const { name, role } = o.nameTag;
+        if (name) drawSticker(ctx, { x, y, text: name, t: t - 0.25, life: Math.min(dur - 0.2, 3), unit, tilt: -4, size: 58 });
+        if (role) drawSticker(ctx, { x: name ? x + unit * 0.06 : x, y: name ? y + unit * 0.085 : y, text: role, t: t - (name ? 0.45 : 0.25), life: Math.min(dur - 0.4, 2.8), unit, tilt: 3, size: name ? 38 : 46, paper: "#FFE566" });
       }
       if (o.chip) {
         drawHabitToast(ctx, {
@@ -93,13 +95,13 @@ export function buildPersonShot(o: PersonShotOpts): Segment & { seconds: number 
         drawSticker(ctx, { x: s.x ?? W / 2, y: s.y ?? H * (portrait ? 0.32 : 0.36), text: s.text, t: t - s.at, life: s.life ?? dur - s.at, unit, tilt: s.tilt ?? -4, size: s.size ?? 54, paper: s.paper });
       }
       if (groups.length) drawCaptions(ctx, groups, bt, W, H, { y: o.cta ? H * (portrait ? 0.58 : 0.62) : undefined });
-      if (o.cta) drawEndCard(ctx, W, H, t - o.cta.at, o.cta.text, o.cta.accent);
+      if (o.cta) drawEndCard(ctx, W, H, t - o.cta.at, o.cta.text, o.cta.accent, o.cta.stores);
     },
   };
 }
 
-/** The end card over the closing person: the bottom darkens, the name and CTA slam in. */
-export function drawEndCard(ctx: SKRSContext2D, W: number, H: number, t: number, cta: string, accent: string): void {
+/** The end card over the closing person: the bottom darkens, TRAIN YOUR BEAST / the URL / FREE TO PLAY · NO ADS slam in. */
+export function drawEndCard(ctx: SKRSContext2D, W: number, H: number, t: number, cta: string, accent: string, stores = false): void {
   if (t <= 0) return;
   const unit = Math.min(W, H);
   const portrait = W / H < 0.8;
@@ -115,5 +117,6 @@ export function drawEndCard(ctx: SKRSContext2D, W: number, H: number, t: number,
   const y0 = top + (H - top) * 0.22;
   drawPopText(ctx, END_CARD_HOOK, { x: W / 2, y: y0, size: unit * 0.1, maxW: W * 0.85, appear: t / 0.28, color: "#FFFFFF", tilt: -2 });
   drawPopText(ctx, cta, { x: W / 2, y: y0 + unit * 0.13, size: unit * 0.12, maxW: W * 0.9, appear: (t - 0.12) / 0.3, color: "#FFE566", tilt: -2 });
-  drawPopText(ctx, "GOOGLE PLAY + APP STORE", { x: W / 2, y: y0 + unit * 0.245, size: unit * 0.05, maxW: W * 0.85, appear: (t - 0.3) / 0.3, color: accent });
+  const tag = stores ? `${END_CARD_TAG} · ${END_CARD_STORES}` : END_CARD_TAG;
+  drawPopText(ctx, tag, { x: W / 2, y: y0 + unit * 0.25, size: unit * (stores ? 0.05 : 0.062), maxW: W * 0.88, appear: (t - 0.3) / 0.3, color: accent });
 }

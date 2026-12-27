@@ -8,7 +8,7 @@ import { createCanvas, Canvas } from "@napi-rs/canvas";
 import { SKRSContext2D, loadImageCached, drawLabBackdrop, drawPopText, clamp01, easeOutBack, registerFonts, FONT_BANGERS } from "../utils/canvasKit";
 import { LAB_BACKDROP, LabStyle, skinAccent } from "../d20/render";
 import type { SkiaRuntime } from "../rig/appRig";
-import { END_CARD_HOOK } from "../constants";
+import { END_CARD_HOOK, END_CARD_TAG } from "../constants";
 
 /** Where every rig's feet meet the ground in its 600×800 art box (rigGeometry groundY). */
 export function groundY(rt: SkiaRuntime, monsterId: string): number {
@@ -65,7 +65,7 @@ export function drawMoveCard(ctx: SKRSContext2D, o: {
   const out = clamp01((o.life - o.t) / 0.18);
   const pop = Math.max(0.01, easeOutBack(clamp01(o.t / 0.28)));
   const k = o.unit / 1080;
-  const titleSize = 118 * k, kickSize = 40 * k;
+  const titleSize = 118 * k, kickSize = o.kicker.trim() ? 40 * k : 0;
   ctx.save();
   ctx.globalAlpha = out;
   ctx.translate(o.x, o.y);
@@ -73,7 +73,7 @@ export function drawMoveCard(ctx: SKRSContext2D, o: {
   ctx.scale(pop, pop);
   ctx.font = `${titleSize}px "${FONT_BANGERS}"`;
   const tw = Math.min(o.maxW, ctx.measureText(o.title).width);
-  const w = tw + 90 * k, h = titleSize * 1.05 + kickSize + 54 * k;
+  const w = tw + 90 * k, h = titleSize * 1.05 + kickSize + (kickSize ? 54 : 34) * k;
   ctx.fillStyle = "rgba(10,8,14,0.82)";
   ctx.strokeStyle = o.accent;
   ctx.lineWidth = 7 * k;
@@ -88,7 +88,7 @@ export function drawMoveCard(ctx: SKRSContext2D, o: {
   ctx.rotate(((o.tilt ?? -3) * Math.PI) / 180);
   ctx.scale(pop, pop);
   drawPopText(ctx, o.kicker, { x: 0, y: -h / 2 + 22 * k + kickSize / 2, size: kickSize, maxW: o.maxW, appear: 1, color: o.accent });
-  drawPopText(ctx, o.title, { x: 0, y: kickSize / 2 + 8 * k, size: titleSize, maxW: o.maxW, appear: 1, color: "#FFFFFF" });
+  drawPopText(ctx, o.title, { x: 0, y: kickSize ? kickSize / 2 + 8 * k : 4 * k, size: titleSize, maxW: o.maxW, appear: 1, color: "#FFFFFF" });
   ctx.restore();
 }
 
@@ -149,7 +149,7 @@ export function drawCtaBeat(ctx: SKRSContext2D, W: number, H: number, cta: strin
   const unit = Math.min(W, H);
   drawPopText(ctx, END_CARD_HOOK, { x: W / 2, y: H * 0.5 - unit * 0.13, size: unit * 0.075, maxW: W * 0.8, appear: t / 0.3, color: "#FFFFFF" });
   drawPopText(ctx, cta, { x: W / 2, y: H * 0.5, size: unit * 0.13, maxW: W * 0.9, appear: (t - 0.12) / 0.32, color: "#FFE566", tilt: -2 });
-  drawPopText(ctx, "GOOGLE PLAY + APP STORE", { x: W / 2, y: H * 0.5 + unit * 0.12, size: unit * 0.05, maxW: W * 0.85, appear: (t - 0.3) / 0.3, color: accent });
+  drawPopText(ctx, END_CARD_TAG, { x: W / 2, y: H * 0.5 + unit * 0.12, size: unit * 0.055, maxW: W * 0.85, appear: (t - 0.3) / 0.3, color: accent });
 }
 
 export type { LabStyle };
