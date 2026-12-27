@@ -38,7 +38,9 @@ export function playerBackgrounds(rt: SkiaRuntime): PlayerBackground[] {
     .sort((a, b) => a.unlockLevel - b.unlockLevel);
 }
 
+/** Recent renders (each is tens of MB at supersample; the glow-up rolls rooms per seed, so cap it). */
 const cache = new Map<string, Promise<Canvas>>();
+const CACHE_MAX = 8;
 
 /**
  * The background pre-rendered for a W×H frame (at `supersample`× resolution),
@@ -81,6 +83,7 @@ export function renderBackground(bg: PlayerBackground, W: number, H: number, fee
     })();
     cache.set(key, p);
     p.catch(() => cache.delete(key));
+    while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value!);
   }
   return p;
 }

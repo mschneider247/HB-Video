@@ -6,10 +6,14 @@
 //     dim. Used by Meet Your Beast.
 //   Glow Up: a plain LV 1 Iggy in a starter room. Each beat a real habit
 //     ticks, the XP bar fills, the level jumps to the next unlock, and the
-//     unlock lands on him: the Play Ground irises in, Closet items poof on,
-//     and at LV 11 the Doctor's bolts swap in Wrapps' arms (IT'S ALIVE!),
-//     at LV 60 Entsy's legs. He ends as Iggs, LV 62, dancing on his emerald
+//     unlock lands on him: Closet items poof on, a new room irises in, and
+//     at LV 11 the Doctor's bolts swap in Wrapps' arms (IT'S ALIVE!), at
+//     LV 60 Entsy's legs. He ends as Iggs, LV 62, dancing on his emerald
 //     blades. "short" runs four unlocks for the overview episode.
+//     Rooms are the Closet's backgrounds, rolled from the seed so videos
+//     don't all share one: full starts in a LV 0 room (Padded Room or Urban
+//     Scene) and two later rooms land at their own unlock levels; short
+//     stays in one room, any of the six.
 //     Light on words (Dec 26): the habit chips, the LV bar and his name tag;
 //     only the two brain swaps get a card. No item names, no dance name.
 //
@@ -17,14 +21,14 @@
 // sounds are the app's own (showcase/sfx.ts).
 // ----------------------------------------------------------------
 import { SKRSContext2D, clamp01, easeInOutCubic, easeOutBack, drawPopText } from "../utils/canvasKit";
-import { mulberry32, pick } from "../utils/rng";
+import { mulberry32, pick, shuffle } from "../utils/rng";
 import { LabStyle, skinAccent } from "../d20/render";
 import { loadAppRig } from "../rig/appRig";
 import { RigActor, RigOutfit, RigMove } from "../rig/host";
 import { RigLayer } from "../rig/layer";
 import { rigRoster, rideFor, itemInfo } from "../rig/outfits";
 import { boxTop, groundY, rigScaleFor, labBackdrop, drawFloorLight, drawMoveCard, drawFlash } from "./rigStage";
-import { playerBackgrounds, renderBackground, drawBackground } from "./backgrounds";
+import { playerBackgrounds, renderBackground, drawBackground, PlayerBackground } from "./backgrounds";
 import { Camera } from "./camera";
 import { drawSticker, drawHabitToast, drawXpBar, setCategoryColors, HabitCat } from "./popups";
 import { drawPoof, drawBolts } from "./limbScene";
@@ -180,10 +184,24 @@ export async function buildGlowScene(o: {
     ? HERO.unlocks.filter(u => ["hat", "body", "arms", "rollerblade"].includes(String(u.slot)))
     : HERO.unlocks;
 
-  // ---- backgrounds: a starter room, then the Play Ground at LV 5 (short: already there) ----
+  // ---- rooms (the Closet's background slot), rolled from the seed ----
+  //   full: a LV 0 starter, then two later rooms, each landing at its own unlock level.
+  //   short: one room for the whole scene, any of the six.
   const bgs = playerBackgrounds(rt);
-  const starter = bgs.find(b => b.id === "paddedRoom") ?? bgs[0];
-  const play = bgs.find(b => b.id === HERO.background) ?? bgs[1];
+  const roomRng = mulberry32(o.seed ^ 0xb6a0);
+  const starters = bgs.filter(b => b.unlockLevel <= 0);
+  const starter = pick(short || !starters.length ? bgs : starters, roomRng);
+  const roomUnlocks = short ? [] : shuffle(bgs.filter(b => b.unlockLevel > 0), roomRng).slice(0, 2).sort((a, b) => a.unlockLevel - b.unlockLevel);
+  // Fold the rooms into the unlocks by level: on an item's beat when they share a level
+  // (LV 10: the Lime Suit and the Aquarium), else a beat of their own before the first item above.
+  const itemLevel = (u: HeroUnlock) => itemInfo(rt, u.catalogId)?.level ?? Infinity; // rare finds last
+  const steps: { u: HeroUnlock | null; room: PlayerBackground | null }[] = unlocks.map(u => ({ u, room: null }));
+  for (const room of roomUnlocks) {
+    const same = steps.find(s => s.u && !s.room && itemLevel(s.u) === room.unlockLevel);
+    if (same) { same.room = room; continue; }
+    const i = steps.findIndex(s => (s.u ? itemLevel(s.u) : s.room!.unlockLevel) > room.unlockLevel);
+    steps.splice(i < 0 ? steps.length : i, 0, { u: null, room });
+  }
 
   // ---- timeline ----
   const actors: { from: number; actor: RigActor }[] = [];
@@ -198,28 +216,31 @@ export async function buildGlowScene(o: {
   if (!short && known("shrug")) first.playNamed("shrug", 0.2);
 
   type Beat = {
-    u: HeroUnlock; at: number; dur: number; levelAt: number; level: number; name: string; how: string;
-    habit: typeof IGGS_HABITS[number]; zap: boolean; bg: boolean;
+    /** The Closet item that lands (null: a room-only beat). */
+    u: HeroUnlock | null;
+    /** The room that irises in on this beat, if any. */
+    room: PlayerBackground | null;
+    at: number; dur: number; levelAt: number; level: number; name: string;
+    habit: typeof IGGS_HABITS[number]; zap: boolean;
   };
   const beats: Beat[] = [];
   let cursor = INTRO;
   let lastLevel = 1;
-  unlocks.forEach((u, i) => {
-    const info = itemInfo(rt, u.catalogId);
-    const zap = u.slot === "arms" || u.slot === "legs";
-    const bg = u.slot === "background";
-    const level = info?.level ?? lastLevel;
+  steps.forEach(({ u, room }, i) => {
+    const info = u ? itemInfo(rt, u.catalogId) : null;
+    const zap = !!u && (u.slot === "arms" || u.slot === "legs");
+    const level = (u ? info?.level : room?.unlockLevel) ?? lastLevel;
     lastLevel = Math.max(lastLevel, level);
-    const dur = (zap ? 1.45 : bg ? 1.1 : 0.95) * (short ? 0.95 : 1);
+    const dur = (zap ? 1.45 : room ? 1.1 : 0.95) * (short ? 0.95 : 1);
     const levelAt = cursor + 0.38;
-    outfit = wearUnlock(outfit, u);
-    if (!bg) {
+    if (u) {
+      outfit = wearUnlock(outfit, u);
       const a = mk(outfit, levelAt, zap ? "excited" : "happy");
       const move = TRY_ON[String(u.slot)];
       if (move && known(move)) a.playNamed(move, levelAt + 0.08);
     }
-    const name = zap ? (u.slot === "arms" ? "IT'S ALIVE!" : (info?.name ?? "").toUpperCase()) : (info?.name ?? u.id).toUpperCase();
-    beats.push({ u, at: cursor, dur, levelAt, level, name, how: info?.how ?? "", habit: IGGS_HABITS[i % IGGS_HABITS.length], zap, bg });
+    const name = zap && u!.slot === "arms" ? "IT'S ALIVE!" : (info?.name ?? room?.name ?? "").toUpperCase();
+    beats.push({ u, room, at: cursor, dur, levelAt, level, name, habit: IGGS_HABITS[i % IGGS_HABITS.length], zap });
     cursor += dur;
   });
   // The finale: LV 62, the full fit, a dance on the blades.
@@ -249,8 +270,13 @@ export async function buildGlowScene(o: {
   cam.punch(finaleAt + 0.05, 0.08, 0.5);
   const layer = new RigLayer(rt, W, H, rigScaleFor(heroW * cam.maxZoom));
   const supersample = Math.min(1.6, cam.maxZoom * 1.1);
-  const [bgStarter, bgPlay] = await Promise.all([renderBackground(starter, W, H, feetY, cx, supersample), renderBackground(play, W, H, feetY, cx, supersample)]);
-  const bgBeat = beats.find(b => b.bg);
+  // Each room from the moment it starts to iris in (the starter from the top).
+  const roomBeats = beats.filter(b => b.room);
+  const IRIS = 0.45;
+  const rooms = await Promise.all([starter, ...roomBeats.map(b => b.room!)].map(async (r, i) => ({
+    c: await renderBackground(r, W, H, feetY, cx, supersample),
+    at: i === 0 ? -Infinity : roomBeats[i - 1].levelAt,
+  })));
   const assistant = await loadAssistant();
   const cue: AssistantCue = {
     text: short ? "Every habit feeds ze beast, dahling." : "Level up. Ze Closet grows, dahling.",
@@ -286,7 +312,8 @@ export async function buildGlowScene(o: {
     ...beats.flatMap(b => [
       sfx("tapChip", b.at + 0.05, { gain: 0.6 }),
       sfx("habitComplete", b.at + 0.12, { gain: 0.8 }),
-      b.zap ? sfx("brainSwap", b.levelAt - 0.25) : b.bg ? sfx("tierUnlock", b.levelAt, { gain: 0.8 }) : sfx("clothingEquip", b.levelAt),
+      b.zap ? sfx("brainSwap", b.levelAt - 0.25) : b.u ? sfx("clothingEquip", b.levelAt) : null,
+      b.room ? sfx("tierUnlock", b.levelAt, { gain: b.u ? 0.6 : 0.8 }) : null,
       b.zap ? sfx("steamHiss", b.levelAt, { gain: 0.6 }) : null,
     ]),
     sfx("levelUp", finaleAt + 0.05),
@@ -295,7 +322,7 @@ export async function buildGlowScene(o: {
 
   return {
     frames, lab, seconds: END, audio,
-    describe: `${HERO.name} glow-up (${o.length}): ${beats.map(b => `${b.u.catalogId}@${b.level}`).join(" → ")} · ${danceName}`,
+    describe: `${HERO.name} glow-up (${o.length}) in ${starter.id}: ${beats.map(b => `${[b.u?.catalogId, b.room?.id].filter(Boolean).join("+")}@${b.level}`).join(" → ")} · ${danceName}`,
     async draw(ctx: SKRSContext2D, f: number) {
       const t = f / fps;
       const cs = cam.at(t);
@@ -305,24 +332,25 @@ export async function buildGlowScene(o: {
 
       ctx.save();
       cam.apply(ctx, cs);
-      // The room: starter until the Play Ground irises in from his chest.
-      if (short || (bgBeat && t >= bgBeat.levelAt + 0.45)) drawBackground(ctx, bgPlay, W, H);
+      // The room: each new one irises in from his chest as it unlocks.
+      let ri = 0;
+      for (let i = 1; i < rooms.length; i++) if (t >= rooms[i].at) ri = i;
+      const iris = ri > 0 ? clamp01((t - rooms[ri].at) / IRIS) : 1;
+      if (iris >= 1) drawBackground(ctx, rooms[ri].c, W, H);
       else {
-        drawBackground(ctx, bgStarter, W, H);
-        if (bgBeat && t >= bgBeat.levelAt) {
-          const u = clamp01((t - bgBeat.levelAt) / 0.45);
-          ctx.save();
-          ctx.beginPath();
-          ctx.arc(chest[0], chest[1], Math.hypot(W, H) * easeInOutCubic(u), 0, Math.PI * 2);
-          ctx.clip();
-          drawBackground(ctx, bgPlay, W, H);
-          ctx.restore();
-          ctx.save();
-          ctx.strokeStyle = accent;
-          ctx.lineWidth = unit * 0.012 * (1 - u);
-          ctx.beginPath(); ctx.arc(chest[0], chest[1], Math.hypot(W, H) * easeInOutCubic(u), 0, Math.PI * 2); ctx.stroke();
-          ctx.restore();
-        }
+        drawBackground(ctx, rooms[ri - 1].c, W, H);
+        const r = Math.hypot(W, H) * easeInOutCubic(iris);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(chest[0], chest[1], r, 0, Math.PI * 2);
+        ctx.clip();
+        drawBackground(ctx, rooms[ri].c, W, H);
+        ctx.restore();
+        ctx.save();
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = unit * 0.012 * (1 - iris);
+        ctx.beginPath(); ctx.arc(chest[0], chest[1], r, 0, Math.PI * 2); ctx.stroke();
+        ctx.restore();
       }
       drawFloorLight(ctx, cx, feetY, heroW, lab, 0.8 + (bolting ? 1.2 : 0));
       ctx.restore();
@@ -335,7 +363,7 @@ export async function buildGlowScene(o: {
       ctx.save();
       cam.apply(ctx, cs);
       if (bolting) drawBolts(ctx, f, W, cx, chest[1], heroW, unit, accent, clamp01((dz + 0.3) / 0.3));
-      for (const b of beats) if (!b.bg && !b.zap) drawPoof(ctx, cx, boxY + boxH * (SLOT_Y[String(b.u.slot)] ?? 0.5), heroW, t - b.levelAt, b.at * 97);
+      for (const b of beats) if (b.u && !b.zap) drawPoof(ctx, cx, boxY + boxH * (SLOT_Y[String(b.u.slot)] ?? 0.5), heroW, t - b.levelAt, b.at * 97);
       ctx.restore();
       if (bolting || (dz >= 0 && dz < 0.35)) drawFlash(ctx, W, H, dz >= 0 ? dz / 0.35 : -1, 0.6);
 
@@ -351,9 +379,9 @@ export async function buildGlowScene(o: {
           t: t - b.at, life: Math.min(0.9, b.dur), unit, from: i % 2 ? "right" : "left",
         });
         // Words only for the lightning: the brain swaps (IT'S ALIVE!, the new legs). The
-        // clothes and the room speak for themselves (poof, iris), with the bar's LV ticking.
+        // clothes and the rooms speak for themselves (poof, iris), with the bar's LV ticking.
         if (!b.zap) return;
-        if (b.u.slot === "arms") {
+        if (b.u?.slot === "arms") {
           drawMoveCard(ctx, {
             x: portrait ? W / 2 : W * 0.25, y: portrait ? H * 0.3 : H * 0.45, maxW: portrait ? W * 0.84 : W * 0.42, unit,
             kicker: "", title: b.name, accent: "#39FF14", t: t - b.levelAt + 0.05, life: b.dur - 0.25, tilt: -3,

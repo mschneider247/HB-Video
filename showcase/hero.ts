@@ -7,13 +7,17 @@
 // `unlocks` is his glow-up in the order a player earns it: every level is
 // the app's own (clothing.ts unlockLevel / body swap levels), read back
 // through itemInfo when drawn, so a tag can't drift from the app.
+//
+// His Closet's room is the Play Ground, but the stage doesn't use it: the
+// glow-up rolls its rooms from the seed (beastScene) so the videos show
+// all six of the app's backgrounds, not one schoolyard every time.
 // ----------------------------------------------------------------
 import type { RigOutfit } from "../rig/host";
 import type { LabStyle } from "../d20/render";
 
 export interface HeroUnlock {
-  /** RigOutfit slot (arms / legs set both sides), or the stage backdrop. */
-  slot: keyof RigOutfit | "arms" | "legs" | "background";
+  /** RigOutfit slot (arms / legs set both sides). */
+  slot: keyof RigOutfit | "arms" | "legs";
   /** Closet item id (a donor monster id for arms / legs). */
   id: string;
   /** Catalog id for itemInfo (the swap's own id, e.g. wrappsArms). */
@@ -39,9 +43,7 @@ export const HERO = {
     mainArm: "3", offArm: "3",
     mainLeg: "8", offLeg: "8",
   } as RigOutfit,
-  background: "playground",
   unlocks: [
-    { slot: "background", id: "playground", catalogId: "playground" },     // LV 5
     { slot: "hat", id: "greenCap", catalogId: "greenCap" },                 // LV 6
     { slot: "body", id: "siloLime", catalogId: "siloLime" },                // LV 10
     { slot: "arms", id: "3", catalogId: "wrappsArms" },                     // LV 11: IT'S ALIVE!
@@ -56,7 +58,6 @@ export const HERO = {
 /** The hero's outfit with one more unlock applied. */
 export function wearUnlock(outfit: RigOutfit, u: HeroUnlock): RigOutfit {
   const next: RigOutfit = { ...outfit };
-  if (u.slot === "background") return next;
   if (u.slot === "arms") { next.mainArm = u.id; next.offArm = u.id; return next; }
   if (u.slot === "legs") { next.mainLeg = u.id; next.offLeg = u.id; return next; }
   (next as any)[u.slot] = u.id;
