@@ -19,18 +19,11 @@ async function getJson(url) {
   return data;
 }
 
-/** Wizard type id → render endpoint (routes/showcase.ts). */
-const GENERATE_ROUTES = {
-  moves:  "/api/generate/moves",
-  battle: "/api/generate/battle",
-  squad:  "/api/generate/squad",
-  limbs:  "/api/generate/limbs",
-  d20:    "/api/generate/d20",
-};
-
 const Api = {
-  generate: (type, opts) => postJson(GENERATE_ROUTES[type], opts),
-  rigRoster: () => getJson("/api/rig-roster"),
+  /** The four episodes with their person slots (routes/showcase.ts → showcase/episodes.ts). */
+  episodes: () => getJson("/api/episodes"),
+  /** opts: { aspectRatio, seed?, cast: { slotKey: biteId | "auto" | "none" } } → { file, seed, describe, cast } */
+  generate: (episode, opts) => postJson(`/api/generate/episode/${encodeURIComponent(episode)}`, opts),
   approve: (file) => postJson("/api/approve", { file }),
   reject:  (file) => postJson("/api/reject", { file }),
 };

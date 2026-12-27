@@ -298,7 +298,7 @@ function goneAfter(rt: any, move: RigMove): number {
 }
 
 /** A comic smoke puff where a Closet item lands. */
-function drawPoof(ctx: SKRSContext2D, x: number, y: number, heroW: number, t: number, seed: number): void {
+export function drawPoof(ctx: SKRSContext2D, x: number, y: number, heroW: number, t: number, seed: number): void {
   if (t < 0 || t > 0.5) return;
   const rnd = mulberry32(Math.round(seed) + 3);
   const grow = easeOutExpo(t / 0.35);
@@ -345,7 +345,7 @@ function drawSlab(ctx: SKRSContext2D, cx: number, y: number, w: number, unit: nu
 }
 
 /** Two jagged lightning bolts from ze top corners (ze Doctor's coils) to ze patient. */
-function drawBolts(ctx: SKRSContext2D, f: number, W: number, cx: number, cy: number, heroW: number, unit: number, accent: string, k: number): void {
+export function drawBolts(ctx: SKRSContext2D, f: number, W: number, cx: number, cy: number, heroW: number, unit: number, accent: string, k: number): void {
   const rnd = mulberry32(f * 977 + 5);
   const sources = [[W * 0.06, unit * 0.3], [W * 0.94, unit * 0.3]];
   ctx.save();

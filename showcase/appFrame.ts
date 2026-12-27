@@ -27,6 +27,8 @@ import { drawTap, drawSticker } from "./popups";
 import { loadAssistant, drawAssistantCue, AssistantCue } from "../utils/labAssistant";
 import type { LabStyle } from "../d20/render";
 import type { Segment } from "./encode";
+import { sfx, cues } from "./sfx";
+import { END_CARD_HOOK } from "../constants";
 
 export interface FrameCopy {
   /** Opener lines: the habit, then what it does for the beast. */
@@ -37,7 +39,7 @@ export interface FrameCopy {
 
 interface Layout { portrait: boolean; phone: { cx: number; cy: number; screenH: number }; textX: number; textY: [number, number]; textW: number }
 
-function openerLayout(W: number, H: number): Layout {
+export function openerLayout(W: number, H: number): Layout {
   const portrait = W / H < 0.8;
   if (portrait) return { portrait, phone: { cx: W / 2, cy: H * 0.585, screenH: H * 0.7 }, textX: W / 2, textY: [H * 0.075, H * 0.15], textW: W * 0.9 };
   return { portrait, phone: { cx: W * (W / H > 1.2 ? 0.68 : 0.67), cy: H * 0.53, screenH: H * 0.86 }, textX: W * 0.3, textY: [H * 0.4, H * 0.56], textW: W * 0.44 };
@@ -53,7 +55,7 @@ function outroLayout(W: number, H: number): Layout {
 const fillScreen = (img: Image | null) => (ctx: SKRSContext2D, w: number, h: number) => { if (img) ctx.drawImage(img, 0, 0, w, h); };
 
 /** Blurred, dimmed lab behind the phone. */
-async function phoneBackdrop(lab: LabStyle, W: number, H: number): Promise<Canvas> {
+export async function phoneBackdrop(lab: LabStyle, W: number, H: number): Promise<Canvas> {
   const lit = await labBackdrop(lab, W, H, 1.5);
   const c = createCanvas(W, H);
   const ctx = c.getContext("2d");
@@ -102,6 +104,7 @@ export async function buildOpener(o: {
 
   return {
     frames,
+    audio: cues(sfx("tapChip", TAP), sfx("habitComplete", TAP + 0.15), sfx("sweep", FLY, { gain: 0.6 })),
     async draw(ctx, f) {
       const t = f / fps;
       const g = geomAt(t);
@@ -137,7 +140,7 @@ export async function buildOpener(o: {
 }
 
 /** A gold spark arcing from the tapped habit into the monster card, with a +XP tag riding it. */
-function drawXpFlight(ctx: SKRSContext2D, x0: number, y0: number, x1: number, y1: number, u: number, unit: number): void {
+export function drawXpFlight(ctx: SKRSContext2D, x0: number, y0: number, x1: number, y1: number, u: number, unit: number, label = "+XP"): void {
   if (u <= 0 || u >= 1.15) return;
   const k = unit / 1080;
   const e = easeInOutQuint(clamp01(u));
@@ -151,7 +154,7 @@ function drawXpFlight(ctx: SKRSContext2D, x0: number, y0: number, x1: number, y1
     ctx.beginPath(); ctx.arc(tx, ty, (22 - i * 2.6) * k, 0, Math.PI * 2); ctx.fill();
   }
   ctx.restore();
-  if (u < 1) drawPopText(ctx, "+XP", { x: x + 70 * k, y: y - 46 * k, size: 64 * k, maxW: 300 * k, appear: u / 0.2, color: "#FFE566", tilt: -6 });
+  if (u < 1) drawPopText(ctx, label, { x: x + 70 * k, y: y - 46 * k, size: 64 * k, maxW: 300 * k, appear: u / 0.2, color: "#FFE566", tilt: -6 });
 }
 
 export async function buildOutro(o: {
@@ -175,7 +178,8 @@ export async function buildOutro(o: {
   // Bounty beat: once Home is in, the camera pushes in on the bounty chip, the
   // stickers and the assistant explain, then it pulls back and the CTA lands.
   const HL = 0.8, PULL = HL + 1.6;
-  const END = bounty ? PULL + 1.3 : 2.6;
+  // With no CTA to land (a person closes the video), the bounty beat ends as the camera pulls back.
+  const END = bounty ? PULL + (o.cta ? 1.3 : 0.5) : 2.6;
   const textAt = bounty ? PULL + 0.2 : SHRINK - 0.1;
   const chip = bounty ? shot.chip ?? null : null;
   const drawBadge = !!chip && shot.kind !== "bounty";
@@ -214,6 +218,12 @@ export async function buildOutro(o: {
   return {
     frames,
     flashIn: false,
+    audio: cues(
+      sfx("sweep", 0.05, { gain: 0.45 }),
+      bounty ? sfx("tapPrimary", HL + 0.2) : null,
+      bounty ? sfx("tapPrimary", HL + 0.45, { gain: 0.7 }) : null,
+      bounty && assistant ? sfx("labAssistant", cue.start) : null,
+    ),
     async draw(ctx, f, env) {
       const t = f / fps;
       const cs = cam?.at(t);
@@ -244,12 +254,18 @@ export async function buildOutro(o: {
       }, { shadow: t > SHRINK * 0.5 });
       ctx.restore();
 
+      // No CTA (a person closes the video and carries it): the phone speaks for itself.
       const appear = (t - textAt) / 0.3;
-      drawPopText(ctx, "HABIT BEAST", { x: L.textX, y: L.textY[0], size: unit * 0.085, maxW: L.textW, appear, color: "#FFFFFF", tilt: -2 });
-      drawPopText(ctx, o.cta, { x: L.textX, y: L.textY[1], size: unit * 0.12, maxW: L.textW, appear: appear - 0.4, color: "#FFE566", tilt: -2 });
-      drawPopText(ctx, "GOOGLE PLAY + APP STORE", {
-        x: L.textX, y: L.textY[1] + unit * (L.portrait ? 0.1 : 0.12), size: unit * 0.045, maxW: L.textW, appear: appear - 0.8, color: o.accent,
-      });
+      if (o.cta) {
+        drawPopText(ctx, END_CARD_HOOK, { x: L.textX, y: L.textY[0], size: unit * 0.085, maxW: L.textW, appear, color: "#FFFFFF", tilt: -2 });
+        drawPopText(ctx, o.cta, { x: L.textX, y: L.textY[1], size: unit * 0.12, maxW: L.textW, appear: appear - 0.4, color: "#FFE566", tilt: -2 });
+        drawPopText(ctx, "GOOGLE PLAY + APP STORE", {
+          x: L.textX, y: L.textY[1] + unit * (L.portrait ? 0.1 : 0.12), size: unit * 0.045, maxW: L.textW, appear: appear - 0.8, color: o.accent,
+        });
+      } else if (o.copy.hook[0]) {
+        drawPopText(ctx, o.copy.hook[0], { x: L.textX, y: L.textY[0], size: unit * 0.09, maxW: L.textW, appear, color: "#FFFFFF", tilt: -2 });
+        if (o.copy.hook[1]) drawPopText(ctx, o.copy.hook[1], { x: L.textX, y: L.textY[1], size: unit * 0.08, maxW: L.textW, appear: appear - 0.4, color: "#FFE566", tilt: -2 });
+      }
       if (bounty) {
         // Above and below the chip (as the camera sees it), clear of the chip itself; else high on the screen.
         const at = (x: number, y: number): [number, number] => {

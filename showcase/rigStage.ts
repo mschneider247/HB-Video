@@ -8,6 +8,7 @@ import { createCanvas, Canvas } from "@napi-rs/canvas";
 import { SKRSContext2D, loadImageCached, drawLabBackdrop, drawPopText, clamp01, easeOutBack, registerFonts, FONT_BANGERS } from "../utils/canvasKit";
 import { LAB_BACKDROP, LabStyle, skinAccent } from "../d20/render";
 import type { SkiaRuntime } from "../rig/appRig";
+import { END_CARD_HOOK } from "../constants";
 
 /** Where every rig's feet meet the ground in its 600×800 art box (rigGeometry groundY). */
 export function groundY(rt: SkiaRuntime, monsterId: string): number {
@@ -146,7 +147,7 @@ export function drawCtaBeat(ctx: SKRSContext2D, W: number, H: number, cta: strin
   ctx.fillRect(0, 0, W, H);
   ctx.restore();
   const unit = Math.min(W, H);
-  drawPopText(ctx, "HABIT BEAST", { x: W / 2, y: H * 0.5 - unit * 0.13, size: unit * 0.075, maxW: W * 0.8, appear: t / 0.3, color: "#FFFFFF" });
+  drawPopText(ctx, END_CARD_HOOK, { x: W / 2, y: H * 0.5 - unit * 0.13, size: unit * 0.075, maxW: W * 0.8, appear: t / 0.3, color: "#FFFFFF" });
   drawPopText(ctx, cta, { x: W / 2, y: H * 0.5, size: unit * 0.13, maxW: W * 0.9, appear: (t - 0.12) / 0.32, color: "#FFE566", tilt: -2 });
   drawPopText(ctx, "GOOGLE PLAY + APP STORE", { x: W / 2, y: H * 0.5 + unit * 0.12, size: unit * 0.05, maxW: W * 0.85, appear: (t - 0.3) / 0.3, color: accent });
 }

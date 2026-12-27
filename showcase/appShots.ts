@@ -46,6 +46,10 @@ export interface AppShotSpec {
   tap?: { x: number; y: number; t: number };
   /** Seconds to skip at the start of a recording. */
   trimStart?: number;
+  /** Seconds of the recording to use after trimStart (default MAX_SECONDS). */
+  seconds?: number;
+  /** Capture-px rects blurred out of every frame (e.g. a leaderboard ticker naming other players). */
+  blur?: Rect[];
   /** For people: why a shot is kept apart, what to watch out for. */
   note?: string;
 }
@@ -98,13 +102,27 @@ export function pickShot(shots: AppShot[], kind: string, rng: () => number, lab?
   return pool.length ? pool[Math.floor(rng() * pool.length)] : null;
 }
 
+/** One shot by its manifest id (the episodes ask for exact footage). */
+export function shotById(shots: AppShot[], id: string): AppShot | null {
+  return shots.find(s => s.id === id) ?? null;
+}
+
 function stillShot(spec: AppShotSpec, file: string, size: [number, number]): AppShot {
   let img: Promise<Image> | null = null;
   return { ...spec, duration: 0, size, frameAt: () => (img ??= loadImage(fs.readFileSync(file))) };
 }
 
-/** Seconds of a recording (after trimStart) split into frames: the opener and outro use about 3. */
+/** Seconds of a recording (after trimStart) split into frames, unless the shot says `seconds`. */
 const MAX_SECONDS = 10;
+
+/** fps + scale, then each `blur` rect cut out, heavily blurred and laid back in place. */
+function frameFilter(size: [number, number], blur?: Rect[]): string {
+  let f = `fps=${FPS},scale=${size[0]}:${size[1]}`;
+  (blur ?? []).forEach(([x, y, w, h], i) => {
+    f += `,split[m${i}][b${i}];[b${i}]crop=${w}:${h}:${x}:${y},boxblur=18:3[k${i}];[m${i}][k${i}]overlay=${x}:${y}`;
+  });
+  return f;
+}
 
 function videoShot(spec: AppShotSpec, file: string, size: [number, number]): AppShot {
   // Split on first use, not at load: the library holds far more footage than one video draws.
@@ -113,14 +131,15 @@ function videoShot(spec: AppShotSpec, file: string, size: [number, number]): App
   const split = (): string[] => {
     if (frames) return frames;
     const stamp = path.join(dir, ".source");
-    const sig = `${fs.statSync(file).mtimeMs}|${spec.trimStart ?? 0}|${MAX_SECONDS}`;
+    const secs = spec.seconds ?? MAX_SECONDS;
+    const sig = `${fs.statSync(file).mtimeMs}|${spec.trimStart ?? 0}|${secs}|${JSON.stringify(spec.blur ?? [])}`;
     if (!fs.existsSync(stamp) || fs.readFileSync(stamp, "utf-8") !== sig) {
       if (!FFMPEG_PATH) throw new Error("ffmpeg not found: can't read app recordings.");
       fs.rmSync(dir, { recursive: true, force: true });
       fs.mkdirSync(dir, { recursive: true });
       execFileSync(FFMPEG_PATH, [
-        "-v", "error", ...(spec.trimStart ? ["-ss", String(spec.trimStart)] : []), "-i", file, "-t", String(MAX_SECONDS),
-        "-vf", `fps=${FPS},scale=${size[0]}:${size[1]}`, "-q:v", "3", path.join(dir, "%04d.jpg"),
+        "-v", "error", ...(spec.trimStart ? ["-ss", String(spec.trimStart)] : []), "-i", file, "-t", String(secs),
+        "-vf", frameFilter(size, spec.blur), "-q:v", "3", path.join(dir, "%04d.jpg"),
       ]);
       fs.writeFileSync(stamp, sig);
     }

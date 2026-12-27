@@ -28,6 +28,8 @@ import { loadAppRig } from "../rig/appRig";
 import { RigActor } from "../rig/host";
 import { RigLayer } from "../rig/layer";
 import { findMonster, rigRoster, randomOutfit } from "../rig/outfits";
+import { sfx, diceRattle, cues as sfxCues } from "./sfx";
+import type { RigOutfit } from "../rig/host";
 import { boxTop, groundY, rigScaleFor, drawFloorLight, drawRevealBanner, drawCtaBeat, labBackdrop } from "./rigStage";
 import { Camera } from "./camera";
 import { drawTap, drawSticker } from "./popups";
@@ -43,6 +45,8 @@ export interface D20SceneOpts {
   faces: number[];
   /** App id or name; random when omitted. */
   monster?: string;
+  /** Dress the monster in this fit (the episode hero) instead of a random one; rides come off. */
+  outfit?: RigOutfit;
   seed: number;
   /** Move / tumble / mimic speed (1 = the app's timing). */
   tempo?: number;
@@ -140,7 +144,9 @@ export async function buildD20Scene(o: D20SceneOpts): Promise<Segment & { descri
 
   // ---- monster (ze app's rig) ----
   const monster = findMonster(rt, o.monster) ?? pick(rigRoster(rt), rng);
-  const outfit = randomOutfit(rt, monster.id, rng, { ride: "none" });
+  const outfit: RigOutfit = o.outfit ? { ...o.outfit } : randomOutfit(rt, monster.id, rng, { ride: "none" });
+  delete outfit.rollerblade;
+  delete outfit.bottom;
   const actor = RigActor.create(rt, { monsterId: monster.id, outfit, mood: nat1 ? "okay" : "happy", seed: o.seed, fps, tempo });
   actor.playNamed("look", ROLL_AT + 0.15);
   const reaction = nat20 ? pick(["cheer", "jump", "tada"], rng) : nat1 ? pick(["shiver", "nope"], rng) : faces.some(f => f >= 11) ? "nod" : "shrug";
@@ -216,8 +222,17 @@ export async function buildD20Scene(o: D20SceneOpts): Promise<Segment & { descri
   };
 
   const describe = `${monster.name} · ${o.mode} → [${faces.join(", ")}] · ${reaction}${nat1 ? ` · mimic ${caught ? "caught" : "escaped"}` : ""}${nat20 ? " · slug rain + bounty" : ""}`;
+  const audio = sfxCues(
+    ...skins.map((_, i) => diceRattle(ROLL_AT + i * STAGGER)),
+    sfx("tapPrimary", lastLand, { gain: 0.8 }),
+    nat20 ? sfx("levelUp", revealAt) : faces.some(f => f >= 11) ? sfx("tierUnlock", revealAt, { gain: 0.7 }) : null,
+    nat20 ? sfx("bubbles", RAIN_AT + 0.3, { gain: 0.7 }) : null,
+    nat1 ? sfx("monsterGrumble", sproutAt) : null,
+    ...cues.map(c => sfx("labAssistant", c.start)),
+  );
   return {
     frames,
+    audio,
     describe,
     lab: skins[triple ? 1 : 0],
     outcome: { face: faces[0], bounty: nat20, mimic: nat1 ? (caught ? "caught" : "escaped") : null },

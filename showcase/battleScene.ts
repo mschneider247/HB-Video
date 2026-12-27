@@ -26,6 +26,8 @@ import { boxTop, groundY, rigScaleFor, drawFloorLight, drawHeader, drawCtaBeat }
 import type { Segment } from "./encode";
 import { Camera } from "./camera";
 import { drawSticker } from "./popups";
+import { battleActionSfx, sfx, cues, AudioCue } from "./sfx";
+import type { RigOutfit } from "../rig/host";
 
 /** BATTLE_COLORS / _CHEM / _BIO from the app's theme.ts (the lab's forge palette). */
 const PALETTES: Record<LabStyle, { primary: string; danger: string; accent: string; background: string; border: string }> = {
@@ -57,10 +59,21 @@ export interface BattleSceneOpts {
   /** Move playback speed (1 = the app's timing). */
   tempo?: number;
   headline?: string; subtext?: string; cta?: string;
+  /** The episode's hero on the left, in his own fit (rides come off: blades would roll into the foe). */
+  hero?: { monsterId: string; outfit: RigOutfit; name: string; spec?: string; tier?: number };
+  /** Who wins (default: a coin flip). */
+  winner?: Side;
+  /** The hero's opening move and finisher (app action ids); his other turns come from `heroCategory`. */
+  heroMoves?: { first?: string; finisher?: string };
+  heroCategory?: string;
+  /** Size of the "POWERED BY YOUR … HABITS" sticker (default 34; 44+ puts it centre stage). */
+  stickerSize?: number;
+  /** A sticker on the final blow (e.g. where the move came from). */
+  finisherSticker?: string;
 }
 
 interface Fighter {
-  side: Side; monster: RigMonster; actor: RigActor; holding: boolean;
+  side: Side; monster: RigMonster; actor: RigActor; holding: boolean; name: string;
   spec: string; tier: number; cx: number;
 }
 
@@ -77,17 +90,23 @@ export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { 
 
   // ---- fighters ----
   const roster = rigRoster(rt);
-  const leftM = findMonster(rt, o.left) ?? pick(roster, rng);
+  const leftM = findMonster(rt, o.hero?.monsterId ?? o.left) ?? pick(roster, rng);
   const rightM = findMonster(rt, o.right) ?? pick(roster.filter(m => m.id !== leftM.id), rng);
   const used = new Set<string>();
   const L = layout(W, H);
   const mkFighter = (side: Side, m: RigMonster, seedOff: number): Fighter => {
     // On foot: a fighter on blades would roll into its foe.
-    const outfit = randomOutfit(rt, m.id, rng, { used, ride: "none" });
+    let outfit = randomOutfit(rt, m.id, rng, { used, ride: "none" });
+    if (side === "left" && o.hero) {
+      outfit = { ...o.hero.outfit };
+      delete outfit.rollerblade;
+      delete outfit.bottom;
+    }
     return {
-      side, monster: m, holding: !!outfit.mainHand,
+      side, monster: m, holding: !!outfit.mainHand, name: side === "left" && o.hero ? o.hero.name : m.name,
       actor: RigActor.create(rt, { monsterId: m.id, outfit, facing: side === "left" ? 1 : -1, mood: "okay", seed: o.seed + seedOff, fps, tempo }),
-      spec: pick(SPEC_IDS, rng), tier: 1 + Math.floor(rng() * 3),
+      spec: side === "left" && o.hero?.spec ? o.hero.spec : pick(SPEC_IDS, rng),
+      tier: side === "left" && o.hero?.tier ? o.hero.tier : 1 + Math.floor(rng() * 3),
       cx: side === "left" ? L.leftX : L.rightX,
     };
   };
@@ -96,7 +115,7 @@ export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { 
 
   // ---- the fight script ----
   const n = Math.max(3, Math.min(8, Math.round(o.turns)));
-  const winner: Side = rng() < 0.5 ? "left" : "right";
+  const winner: Side = o.winner ?? (rng() < 0.5 ? "left" : "right");
   const loser = other(winner);
   const first: Side = n % 2 === 1 ? winner : loser; // so the winner lands the last blow
   const pools = actionPools(rt);
@@ -109,7 +128,11 @@ export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { 
     const support = !last && i > 0 && rng() < 0.28;
     const category = cats[i % cats.length];
     const kind = support ? pick(["heal", "defense", "buff"], rng) : (rng() < 0.3 ? "special" : "attack");
-    const action = pickAction(pools, category, kind, rng) ?? pickAction(pools, category, "attack", rng) ?? pick(pools.all, rng);
+    const heroTurn = !!o.hero && actor === "left";
+    const forced = heroTurn ? (i === 0 ? o.heroMoves?.first : last ? o.heroMoves?.finisher : undefined) : undefined;
+    const cat = heroTurn && o.heroCategory ? o.heroCategory : category;
+    const action = (forced ? pools.all.find(a => a.id === forced) : undefined)
+      ?? pickAction(pools, cat, kind, rng) ?? pickAction(pools, cat, "attack", rng) ?? pick(pools.all, rng);
     script.push({
       actor, actionId: action.id, name: action.name, type: action.type, category: action.category, tier: action.tier,
       damage: 0, heal: 0, shield: 0, crit: false, missed: false,
@@ -220,10 +243,21 @@ export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { 
   };
   const specColor = (f: Fighter) => rig.specs.SPEC_COLORS?.[f.spec] ?? pal.accent;
 
+  const audio: AudioCue[] = cues(
+    sfx("challengeSent", 0.15, { gain: 0.8 }),
+    ...turns.map(tu => {
+      const offensive = tu.type === "attack" || tu.type === "special";
+      if (offensive && tu.missed) return sfx("sweep", tu.at + tu.impact, { gain: 0.5 });
+      return battleActionSfx(tu.type, tu.crit, tu.at + (offensive ? tu.impact : tu.release));
+    }),
+    sfx("victory", outcomeAt + 0.1),
+  );
+
   return {
     frames,
     lab,
-    describe: `${F.left.monster.name} vs ${F.right.monster.name} (${lab}) · ${turns.map(t => t.name).join(" → ")} · ${F[winner].monster.name} wins`,
+    audio,
+    describe: `${F.left.name} vs ${F.right.name} (${lab}) · ${turns.map(t => t.name).join(" → ")} · ${F[winner].name} wins`,
     async draw(ctx: SKRSContext2D, f: number) {
       const t = f / fps;
       const cs = cam.at(t);
@@ -271,7 +305,7 @@ export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { 
       for (const s of ["left", "right"] as Side[]) {
         const fx = F[s];
         const { shown, ghost, shield } = hpView(s, t, turns, hpAt, shAt, maxHP);
-        drawFighterPanel(ctx, L, s, fx.monster.name, specLabel(fx), specColor(fx), shown, ghost, shield, maxHP, pal, unit);
+        drawFighterPanel(ctx, L, s, fx.name, specLabel(fx), specColor(fx), shown, ghost, shield, maxHP, pal, unit);
       }
 
       if (t < endAt) {
@@ -285,9 +319,19 @@ export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { 
       if (turns.length) {
         const t0 = turns[0];
         const cat = (catNames[t0.category] ?? t0.category).toUpperCase();
+        const big = (o.stickerSize ?? 34) >= 44;
         drawSticker(ctx, {
-          x: t0.actor === "left" ? L.margin + L.cardW * 0.6 : L.W - L.margin - L.cardW * 0.6, y: L.cardY + L.cardH + unit * 0.012,
-          text: `POWERED BY YOUR ${cat} HABITS`, t: t - t0.at - 0.35, life: Math.min(2.2, t0.dur + 0.3), unit, tilt: t0.actor === "left" ? -3 : 3, size: 34, paper: "#FFE566",
+          x: big ? L.W / 2 : t0.actor === "left" ? L.margin + L.cardW * 0.6 : L.W - L.margin - L.cardW * 0.6,
+          y: big ? L.cardY - unit * 0.06 : L.cardY + L.cardH + unit * 0.012,
+          text: `POWERED BY YOUR ${cat} HABITS`, t: t - t0.at - 0.35, life: Math.min(2.6, t0.dur + 0.5), unit, tilt: t0.actor === "left" ? -3 : 3, size: o.stickerSize ?? 34, paper: "#FFE566",
+        });
+      }
+
+      if (o.finisherSticker && turns.length) {
+        const tl = turns[turns.length - 1];
+        drawSticker(ctx, {
+          x: L.W / 2, y: L.cardY - unit * 0.06, text: o.finisherSticker,
+          t: t - tl.at - tl.impact + 0.1, life: Math.max(1.2, outcomeAt - tl.at - tl.impact + 0.2), unit, tilt: 3, size: o.stickerSize ?? 44, paper: "#FFE566",
         });
       }
 
@@ -296,7 +340,7 @@ export async function buildBattleScene(o: BattleSceneOpts): Promise<Segment & { 
       drawTape(ctx, L, marks, tapePosition(t, turns, outcomeAt), pal, "✕");
 
       // Outcome.
-      if (t >= outcomeAt) drawOutcome(ctx, L, t - outcomeAt, F[winner].monster.name, pal, unit, endAt - outcomeAt);
+      if (t >= outcomeAt) drawOutcome(ctx, L, t - outcomeAt, F[winner].name, pal, unit, endAt - outcomeAt);
       if (ctaSec > 0) drawCtaBeat(ctx, W, H, o.cta!, t - endAt, skinAccent(lab));
     },
   };
@@ -540,7 +584,7 @@ function drawCards(ctx: SKRSContext2D, L: Layout, turns: Turn[], t: number, stop
     let shakeX = 0, scale = 1;
     if (tu.type === "special" && inK < 0.4) shakeX = Math.sin(inK * 70) * unit * 0.008 * (1 - inK / 0.4);
     if (tu.crit && outK <= 0) scale = 1 + 0.12 * (1 - easeOutCubic(clamp01(inK / 0.25)));
-    drawTurnCard(ctx, L, tu, c.key, turns.length, F[tu.actor].monster.name, alpha, slide + shakeX, scale, typeColors, catColors, pal, unit);
+    drawTurnCard(ctx, L, tu, c.key, turns.length, F[tu.actor].name, alpha, slide + shakeX, scale, typeColors, catColors, pal, unit);
   }
 }
 
@@ -571,7 +615,7 @@ function drawPreCard(ctx: SKRSContext2D, L: Layout, F: Record<Side, Fighter>, al
   ctx.fillText("ZE FIGHTERS SQUARE UP", L.W / 2, y + h * 0.3);
   ctx.font = font(unit * 0.05);
   ctx.fillStyle = TEXT;
-  ctx.fillText(`${F.left.monster.name.toUpperCase()}  vs  ${F.right.monster.name.toUpperCase()}`, L.W / 2, y + h * 0.66, w * 0.92);
+  ctx.fillText(`${F.left.name.toUpperCase()}  vs  ${F.right.name.toUpperCase()}`, L.W / 2, y + h * 0.66, w * 0.92);
   ctx.restore();
 }
 

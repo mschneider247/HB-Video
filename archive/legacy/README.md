@@ -23,3 +23,5 @@ Why they were retired: since the 6.2 rig work, `habitBeast/public/Monsters/<name
 holds only the torso cut the rig is built from (full-body art moved to
 `src/assets/monsters/`), so every sprite these files composited came out headless
 and legless. The rig videos run the app's own `drawRig` instead (`rig/appRig.ts`).
+| `showcase/movesScene.ts` | 🕺 Move Library (one random monster runs the move library over unlocking backgrounds). Retired Dec 26 2026 for the episodes; needs `../rig/...` paths fixed to run again |
+| `showcase/squadScene.ts` | 👯 Squad Dance (the roster dances as a crew). Retired Dec 26 2026 for the episodes |

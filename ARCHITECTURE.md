@@ -36,23 +36,31 @@ replaced it is retired too (see [Retired](#retired-dec-2026)).
 | File | Purpose |
 |------|---------|
 | `server.ts` | Thin Express bootstrap: static serving, output folders, mounts `routes/assets.ts` and `routes/showcase.ts`. |
-| `routes/showcase.ts` | The video types (`POST /api/generate/{moves,battle,squad,limbs,d20}`) at full 1080p in 9:16 / 1:1 / 16:9, plus `GET /api/rig-roster` (live rigs, labs, move sets, AppShots count) for the wizard's pickers. Wraps each scene in the phone opener / outro when AppShots has footage (per-type hook copy in `FRAME_COPY`). Every render returns `{file, seed, describe, speed, framed}`. |
+| `routes/showcase.ts` | The episodes: `GET /api/episodes` (with each one's person slots and the bites each can take), `GET /api/people/:id/thumb` (a 9:16 still of a bite), `POST /api/generate/episode/:id` (`{aspectRatio, seed, cast}` → `{file, seed, describe, cast}`; a bad pick is a 400), full 1080p in 9:16 / 1:1 / 16:9. The cast is the only option. |
 | `routes/assets.ts` | Review flow: `GET /api/goodtogo`, `POST /api/approve` (Generated/ → GoodToGo/), `POST /api/reject`. |
 | `rig/appRig.ts` | **The bridge.** Bundles the app's rig + constants modules with esbuild into `.cache/appRig.cjs` (rebuilt when anything under `src/components/monster/rig`, `src/constants` or `src/types` is newer), with shims for React Native, Reanimated, Firebase and AsyncStorage, and image `require`s turned into absolute file paths. `loadAppRig()` boots CanvasKit, wires RN Skia's web `JsiSkApi` in as `@shopify/react-native-skia`, and returns `{CanvasKit, Skia, rig}` (rig = namespaces: `draw`, `moves`, `battle`, `idle`, `rigs`, `outfit`, `clothing`, `monsters`, `actions`, `specs`, ...). |
 | `rig/host.ts` | `RigActor` (with `tempo`: moves play faster; `secs(move)` is the sped-up length): a Node port of the host logic in the app's `RiggedMonster.tsx`: loads one monster + outfit (layer order, sleeves, arm drawings, eye states, mouths, shadows, boards / blades, donor limbs and eyes, critters), schedules moves on a timeline (`play`, `playNamed`), seeded idle blinks and critter beats, held-item physics stepped on a fixed frame grid, and `draw(canvas, t, x, y, width)` → the app's `drawRig`. |
 | `rig/layer.ts` | `RigLayer`: an RGBA CanvasKit surface the actors draw into, then unpremultiplied and composited onto the napi canvas frame (optionally at a lower internal scale). |
 | `rig/outfits.ts` | `rigRoster` (the app's live rigs), `wardrobeFor` (every Closet item the app has art for on a monster), `randomOutfit` (seeded fits, incl. rides and rare limb / eye swaps), `moveLabel` (`tPose` → "T-POSE"), `itemInfo` (a Closet item's name + how it unlocks: "UNLOCKS LV 12", "DIG REWARD"...). |
-| `showcase/movesScene.ts` | 🕺 Move Library: one monster, N moves from a set (dances / magic / rides / whole library / a mood's pool), each named on a card; it levels up between moves (habit toast → XP bar → LEVEL UP) and each level reveals the next player background (Closet `BACKGROUND_CATALOG`). |
-| `showcase/battleScene.ts` | ⚔️ Battle Tape: a scripted, seeded fight in the 6.2 replay style (see below); the camera leans toward each target and kicks on hits (harder on crits); the first move carries a "POWERED BY YOUR <CATEGORY> HABITS" sticker. |
-| `showcase/squadScene.ts` | 👯 Squad Dance: up to all 10 species in rows (Bigs back, Smalls front): roll call → dance-off (every beast a different dance, camera pans the line) → the wave → switch + two spotlight solos → big finish (each a different pose). |
-| `showcase/limbScene.ts` | 🧬 Limb Lab: lightning zaps swap in same-size donors' arms, legs, eyes one at a time ("IT'S ALIVE!"), then a level-up dress-up from the Closet (poofs + item stickers), a dance, and an exit: rolls off on blades / board or walks off. |
-| `showcase/d20Scene.ts` | 🎲 D20 Roll: the Home D20 in a lab skin (or all three); the monster reacts with a library move; nat 1 → the die sprouts teeth and runs (the app's mimic: caught = free reroll, or it escapes); nat 20 → brain slugs rain into the jar and the outro shows the bounty. Returns `outcome`. |
+| `showcase/battleScene.ts` | ⚔️ Battle Tape: a scripted, seeded fight in the 6.2 replay style (see below); the camera leans toward each target and kicks on hits (harder on crits); the first move carries a "POWERED BY YOUR <CATEGORY> HABITS" sticker. Takes a `hero` (left, in his own fit), `winner`, `heroMoves` (opening move + finisher by action id) and `heroCategory`; returns its hit / crit / victory sounds. |
+| `showcase/limbScene.ts` | 🧬 Limb Lab (no route since the episodes): zaps swap in donor limbs, then a Closet dress-up and an exit. Its `drawPoof` / `drawBolts` are used by `beastScene.ts`. |
+| `showcase/d20Scene.ts` | 🎲 D20 Roll: the Home D20 in a lab skin (or all three); the monster reacts with a library move; nat 1 → the die sprouts teeth and runs (the app's mimic: caught = free reroll, or it escapes); nat 20 → brain slugs rain into the jar and the outro shows the bounty. Returns `outcome`. Takes the hero's `outfit`; returns its rattle / reveal / slug / assistant sounds. |
 | `showcase/rigStage.ts` | Shared scene pieces: ground line / art-box placement (`groundY`, `boxTop`), pre-rendered lab backdrop (optionally supersampled for zooms), floor light, move card, header, flash, reveal banner, CTA beat. |
-| `showcase/encode.ts` | `Segment` (frames + draw, `flashIn`) and `encodeSegments` (segments → MP4 with flash cuts; each draw gets `env.prev`, the previous segment's last frame). |
+| `showcase/encode.ts` | `Segment` (frames + draw, `flashIn`, `audio` cues) and `encodeSegments` (segments → silent MP4 with flash cuts, then every segment's cues mixed into one AAC track: `amix` → `loudnorm` −14 LUFS; no cues → a silent track). Each draw gets `env.prev`, the previous segment's last frame. |
+| `showcase/episodes.ts` | 🎬 The four episodes (`meet`, `glowup`, `fight`, `d20`): each composes person shots, phone clips and rig scenes on one spine (see below). `SLOTS` names each episode's person slots; `resolveCast` fills them (picks, then Auto by seed); `castOptions` is what the wizard shows. |
+| `showcase/hero.ts` | Iggs, the hero of every episode: Iggy in his real Closet fit (Green Cap, Lime Suit, Green Trunks, Battle Cape, Wrench, Emerald Roller Blades, Wrapps arms, Entsy legs), LV 62, Bio lab, and his unlock order. |
+| `showcase/beastScene.ts` | `buildLineupScene` ("PICK YOUR BEAST": the roster in two rows, a spotlight hops onto Iggy) and `buildGlowScene` (LV 1 → LV 62: each beat a real habit ticks, the level jumps to the next unlock and it lands: Play Ground iris, Closet poofs, bolts for Wrapps arms at LV 11 / Entsy legs at LV 60; then a dance in the full fit). Levels and names come from `itemInfo`. |
+| `showcase/phoneClip.ts` | `buildPhoneClip`: any window(s) of real app footage on the drawn phone, with taps, a +XP arc into the monster card, copy, stickers and an optional dive into the card. |
+| `showcase/people.ts` | The people library: `People/people.json` bites (clip, in/out, checked line, focus, `fit` cover / card, `gain`, `beat` for habit B-roll) over the footage in `PEOPLE_FOOTAGE_DIR`; word timings from `People/transcripts/`; frames, loudness-matched voice and chooser thumbnails cached in `.cache/people/`. |
+| `showcase/personShot.ts` | A person segment: the bite, burned-in captions, name tag, the app's habit chip ticking over B-roll, stickers, and the end card (HABIT BEAST / CTA / stores) over the closing line. Voice + tick sounds as audio cues. |
+| `showcase/captions.ts` | Word-by-word captions (Bangers, ink stroke, the spoken word lit gold). |
+| `showcase/sfx.ts` | The app's own sounds (`../habitBeast/src/assets/audio`) at the app's volumes (`src/utils/audio.ts`), as `AudioCue`s; `battleActionSfx`, `diceRattle`. |
+| `tools/transcribe.py` | Local Whisper (faster-whisper, CPU) → `People/transcripts/<clip>.json` with word timings. Nothing leaves the machine. |
+| `tools/renderEpisode.ts` | Render an episode without the server: `npx ts-node --transpile-only tools/renderEpisode.ts <id> [seed] [9:16] [slot=biteId|auto|none …]`; `--dry` prints the cast Auto would pick. |
 | `showcase/camera.ts` | `Camera`: keyed pans / zooms (log-space zoom, eased), beat `punch`es, and world→frame mapping so the rig layer draws sharp under zoom (`pt`, `len`, `maxZoom`). |
 | `showcase/popups.ts` | Habit / XP explainer pieces: app-style habit toast (category colours from the app), XP pop, XP bar, LEVEL UP starburst, tap ripple, paper stickers. |
 | `showcase/backgrounds.ts` | Player backgrounds from the Closet catalog, Lanczos-upscaled with the art's floor line on the monster's feet. |
-| `showcase/appShots.ts` | The real-app footage library: `AppShots/shots.json` + captures (stills or recordings, split on first use to `.cache/appshots/`). `pickShot` picks by kind, preferring the scene's lab. |
+| `showcase/appShots.ts` | The real-app footage library: `AppShots/shots.json` + captures (stills or recordings, split on first use to `.cache/appshots/`). `pickShot` picks by kind, preferring the scene's lab; `shotById` for exact footage; a shot may set `seconds` (default 10). |
 | `showcase/phone.ts` | The phone frame: geometry, screen↔frame mapping, body / rim / punch-hole / sheen, content clipped to the screen. |
 | `showcase/appFrame.ts` | Phone bookends: the opener (real habit tap → +XP flies into the monster card → camera dives into the card → the scene) and the outro (scene shrinks into the phone → live Home → CTA; after a nat 20 the camera pushes in on a habit chip carrying the app's bounty badge and the assistant explains). |
 | `showcase/slugs.ts` | Brain slug sprite (cut from the app's jar art), slug rain planner + painter, jar fill frames. |
@@ -64,28 +72,45 @@ replaced it is retired too (see [Retired](#retired-dec-2026)).
 | `utils/busyGuard.ts` | One render at a time (a second request gets a 409 instead of fighting for the CPU). |
 | `utils/ffmpeg.ts` | ffmpeg path discovery (its older clip helpers served the retired pipeline). |
 | `capture/` | Real-app capture pipeline (UiAutomator2 / adb), separate from the rig videos. |
-| `public/` | The wizard: pick a type → copy + options (monster, lab, move set, turns...) → Generate → Reroll / Approve / Discard. Vanilla JS, no build step. |
+| `public/` | The wizard: pick an episode → cast it (a thumbnail grid per person slot, Auto by default; picks remembered per episode in localStorage) + aspect ratio → it renders → Reroll (keeps picks, re-rolls Auto) / Keep these people / Change cast / Approve / Discard. Vanilla JS, no build step. |
 | `archive/legacy/` | The retired sprite pipeline, kept for reference (not compiled). |
 
 ---
 
-## The video types
+## The episodes
 
-All silent, 30 fps, 1080×1920 / 1080×1080 / 1920×1080. Anything left on Random is
-rolled from the request's seed, so a seed reproduces a video exactly.
+Since Dec 26 2026 the wizard makes four short stories instead of five feature
+demos. Each sits on one spine: **PERSON** (a real person says a line) → **LOG IT**
+(a habit logged on Iggs' real phone) → **BEAST** (the monster those habits feed,
+on stage) → **PLAY** (the games) → **PERSON** + end card. Voices and the app's own
+sounds only: music is added in TikTok. 30 fps, 1080×1920 / 1080×1080 / 1920×1080.
+Speed is fixed (1.25×); the seed varies small things (dance, rival, turn order) and fills
+person slots left on Auto.
 
-| Type | Endpoint | Options | Length | Render |
-|------|----------|---------|--------|--------|
-| 🕺 Move Library | `/api/generate/moves` | `monster`, `set` (dances, magic, rides, mix, `mood:<mood>`), `count` 2–10, `lab` | ~13–20s | ~1 min |
-| ⚔️ Battle Tape | `/api/generate/battle` | `left`, `right`, `turns` 3–8, `lab` | ~20–25s | ~1.5 min |
-| 👯 Squad Dance | `/api/generate/squad` | `count` 3–10 (or `monsters: [ids]`), `lab` | ~17s | ~2–3 min |
-| 🧬 Limb Lab | `/api/generate/limbs` | `monster`, `swaps` 1–4, `lab` | ~20s | ~1 min |
-| 🎲 D20 Roll | `/api/generate/d20` | `monster`, `skin` (lab / `triple`), `face`, `assistant` | ~8–11s | ~30s |
+| Episode | Story | Person slots · phone footage |
+|---------|-------|---------|
+| 👋 `meet` Meet Your Beast | intro → PICK YOUR BEAST lineup → short glow-up → walk logged on the phone → D20 / battle tape / dig, one beat each → closer + end card | intro, closer · `bio-habit-walk`, `bio-d20-gossip`, `chem-battletape`, `steam-dig` |
+| ✨ `glowup` Glow Up | opener (best: swimmer "I use Habit Beast every day") → a real walk with the Walking chip → walk logged → LV 1 → LV 62 (every unlock in order) → the real LV 62 Iggs on the phone → closer + end card | opener, walk (optional), closer · `bio-habit-walk`, `bio-home-lv62` |
+| 🏊 `fight` Habits Win Fights | swim B-roll with the Swimming chip → Swimming added from the catalog (its card names Splash Attack) → swim logged + HABIT COMBO → battle: Iggs opens and finishes with Daily Splash → closer (best: swimmer "Woo!") + end card | swim, closer · `bio-catalog-swim`, `bio-swim-log`, `bio-swim-combo` |
+| 🎲 `d20` Roll Ze D20 | intro → (walk B-roll, off by default) → walk logged, dive into his card → nat 20, slug rain → bounty on a habit → swim B-roll (+1 brain slug) → closer (best: Michael wading out of the sea) + end card | intro, walk (optional, off), swim, closer · `bio-habit-walk`, a `bounty` shot |
 
-All take `texts: {headline, subtext, cta}` (blank = the type's default; CTA
-defaults to `socialsin.com`), `aspectRatio`, `seed`, `speed` (1 / 1.25 / 1.5 / 2,
-default 1.25: monster action only, explainer popups keep reading pace) and
-`appFrame` (default true). Lengths include the ~2.2s phone opener and ~2.6s outro.
+**People** (`People/people.json`): bites cut from the Hawaii footage in
+`../videoHabitBeast` (Sept 2026). Lines were transcribed locally
+(`tools/transcribe.py`, Whisper medium.en) and checked by ear; captions use the
+checked `line` with Whisper's word timings. Landscape takes use `fit: "card"`.
+B-roll with chatter on its track is muted (`gain: 0`) and gets sea ambience instead
+(each slot its own stretch of one long take); its `beat` is when the app's chip ticks.
+
+**The cast** (`SLOTS` in `episodes.ts`): each episode has a few person slots, and a
+slot takes any bite of its kind: Intro = `intro` bites, Closer = `cta` bites (the end
+card lands halfway through the line, with at least 1.4 s left), Opener = `intro` or
+`testimonial`, Walk / Swim = `habit` bites for that habit. A new bite in
+`people.json` shows up in every slot that fits, with no code change. The wizard
+shows each bite as a 9:16 thumbnail; a slot on **Auto** is picked by seed (the slot's
+best takes, ★ in the wizard, twice as often) and never re-uses a take another slot
+already has (bites that overlap in the same clip count as one take). Michael's intros
+get the name tag. Added Dec 26 because the first renders kept showing the same 6 of
+35 clips: the library went from 13 bites to 29.
 
 **Phone bookends** need real footage in `AppShots/` (`shots.json` describes each
 capture: `kind`, the `lab` it was shot in, the monster `card` rect, a bounty `chip`,
@@ -96,14 +121,18 @@ habit footage the bookends are skipped and each scene keeps its own CTA beat. Th
 
 - `pickShot` prefers footage shot in the scene's own lab (Steam / Chem / Bio), so
   the phone matches the video's dressing; any lab otherwise.
-- Opener: a `habit` shot (falls back to `home`). Outro: a `bounty` shot after a nat
-  20; else the type's preferred kind (`OUTRO_KIND` in `routes/showcase.ts`: battle →
-  `battle` tape, limblab → `closet`; a nat 1 → `mimic` chase); else `home`.
-- Library-only kinds no scene asks for yet: `d20` (roll popups), `dig`,
-  `quickfight`, `challenge`, `bountylog`, `bountyclaim`. `d20-storytime` is kept
-  apart because its card names a real book.
+- The episodes ask for exact shots by id (`shotById`); the D20 episode's bounty
+  beat uses `buildOutro` with `bounty: true` and no CTA.
+- Dec 26 captures (Iggs, Bio lab): `bio-habit-walk` (Walk 100 min logged from its
+  sheet), `bio-swim-log` + `bio-swim-combo` (Swimming 30m logged → HABIT COMBO +2.8
+  XP), `bio-catalog-swim` / `bio-catalog-browse` (Add Habit: Exercise scroll, search
+  "swim", the Swimming card, Add → CHOOSE YOUR COMMITMENT; cut from a 121s take),
+  `bio-home-lv62`.
+- Library-only kinds no episode asks for yet: `quickfight`, `challenge`,
+  `bountylog`, `bountyclaim`, `closet`, `mimic`. `d20-storytime` is kept apart
+  because its card names a real book.
 - A recording is split into frames only when a render first draws it, and only
-  its first 10s after `trimStart`.
+  its first `seconds` (default 10) after `trimStart`.
 - Never capture Profile: its header shows the account email.
 
 **Battle Tape** follows `BattleReplayScreen` (the 6.2 "battle tape"): full-body
@@ -177,6 +206,11 @@ Character Spotlight, Fast Montage, Squad Grid, App Walkthrough and Demo Reel, pl
 upload, splice and `/api/assets` routes. They composited `public/Monsters/*.png`
 sprites, which broke when those became torso cuts; the rig videos replace them. All
 of it is in `archive/legacy/` (see its README).
+
+Dec 26 2026: the per-type videos (Move Library, Battle Tape, Squad Dance, Limb Lab,
+D20 Roll, with their speed / count / monster / lab / copy options) gave way to the
+episodes. `movesScene.ts` and `squadScene.ts` moved to `archive/legacy/showcase/`;
+the battle, D20 and limb scenes live on inside the episodes.
 
 ---
 

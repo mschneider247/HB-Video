@@ -2,7 +2,7 @@
 
 *Ah, Doctor. You have arrived. Good. The creatures are waiting.*
 
-This is the video pipeline for **HabitBeast**, the gamified habit tracker where real-world consistency powers monster PvP battles. Your laboratory makes the videos: the app's own rigged monsters dancing, fighting and swapping limbs, rendered straight to MP4 for TikTok, Instagram and Shorts.
+This is the video pipeline for **HabitBeast**, the gamified habit tracker where real-world consistency powers monster PvP battles. Your laboratory makes the videos: real people, the real app, and the app's own rigged monsters dancing, fighting and swapping limbs, rendered straight to MP4 for TikTok, Instagram and Shorts.
 
 *Come. I will show you everything.*
 
@@ -21,15 +21,18 @@ The art and the rigs live in the sibling repo `../habitBeast`. Keep it close, an
 
 ---
 
-## The Experiments
+## The Episodes
 
-| | Video | What happens |
-|-|-------|--------------|
-| 🕺 | Move Library | One beast runs through the 48-move library: dances, magic, rides, or a mood's own moves |
-| ⚔️ | Battle Tape | Two beasts fight in the new battle replay style, a move for every action, down to the knockout |
-| 👯 | Squad Dance | The whole roster dances as one: unison, the wave, freestyle, big finish |
-| 🧬 | Limb Lab | Lightning swaps in another beast's arms, legs and eyes. IT'S ALIVE! |
-| 🎲 | D20 Roll | The Home D20 rolls an encounter; your beast reacts |
+Four little stories, each starring Iggs (Michael's own Iggy, LV 62) and real people from the Hawaii shoot. Voices and the app's own sounds; music goes on in TikTok.
+
+| | Episode | What happens |
+|-|---------|--------------|
+| 👋 | Meet Your Beast | Someone says hi, you pick your beast, habits grow him, the real app, a taste of the games, someone says go get it |
+| ✨ | Glow Up | "I use Habit Beast every day" → a real walk, logged → a plain LV 1 Iggy unlocks everything up to LV 62 → the real Iggs on the phone |
+| 🏊 | Habits Win Fights | A real morning swim → Swimming added and logged → his swim move lands the knockout → go get it |
+| 🎲 | Roll Ze D20 | A habit → the daily roll → nat 20, slug rain, a bounty → into the sea → go get it |
+
+You choose who's in each one: every episode has a few person slots (intro, closer, a walk or swim) and the wizard shows every take that fits as a thumbnail, or leave a slot on Auto and the seed picks. The people live in `People/people.json` (bites of `../videoHabitBeast`; add one and it shows up in every slot that fits), the phone footage in `AppShots/`.
 
 ---
 
@@ -62,13 +65,15 @@ ffmpeg must be installed and on your PATH. [Download here](https://ffmpeg.org/do
 npm run start
 ```
 
-Then open **http://localhost:3000**. Pick an experiment, add copy if you like, Generate. Reroll until it sings, then Approve: finished videos land in `GoodToGo/`.
+Then open **http://localhost:3000**. Pick an episode, pick who's in it (or leave Auto) and an aspect ratio, then Generate. Reroll keeps your picks and re-rolls the rest; **Keep these people** pins an Auto pick you liked. Approve when it sings: finished videos land in `GoodToGo/`.
+
+Or skip the server: `npx ts-node --transpile-only tools/renderEpisode.ts fight 7 9:16 swim=swim-handstand closer=swimmer-woo` (episode `meet` / `glowup` / `fight` / `d20`, then optional seed, aspect ratio and `slot=bite` picks) writes to `Generated/`. Add `--dry` to see who Auto would cast.
 
 ---
 
 ## Architecture
 
-See [ARCHITECTURE.md](ARCHITECTURE.md) for the rig bridge, the video types, what stays in sync with the app, and what was retired.
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the rig bridge, the episodes, what stays in sync with the app, and what was retired.
 
 ---
 
