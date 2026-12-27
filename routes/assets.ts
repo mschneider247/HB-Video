@@ -1,4 +1,5 @@
 // Review flow for finished renders: Generated/ → GoodToGo/ (approve) or deleted (reject).
+// A Lab Report render has companions with the same stem (<name>.md posts, <name>.jpg cover): they travel with it.
 import { Router } from "express";
 import * as path from "path";
 import * as fs from "fs";
@@ -20,15 +21,22 @@ function renderName(file: unknown): string | null {
   return name === file && /\.mp4$/i.test(name) ? name : null;
 }
 
+/** The render's companion files still in Generated/ (a Lab Report's .md posts and .jpg cover). */
+function companions(file: string): string[] {
+  const stem = file.replace(/\.mp4$/i, "");
+  return [".md", ".jpg"].map(ext => stem + ext).filter(f => fs.existsSync(path.join(OUTPUT_DIR, f)));
+}
+
 router.post("/api/approve", (req, res) => {
   const file = renderName(req.body?.file);
   if (!file) { res.status(400).json({ error: "No file specified." }); return; }
   const src  = path.join(OUTPUT_DIR, file);
-  const dest = path.join(GOOD_TO_GO_DIR, file);
   if (!fs.existsSync(src)) { res.status(404).json({ error: "File not found: " + src }); return; }
   try {
-    fs.copyFileSync(src, dest);
-    fs.unlinkSync(src);
+    for (const f of [file, ...companions(file)]) {
+      fs.copyFileSync(path.join(OUTPUT_DIR, f), path.join(GOOD_TO_GO_DIR, f));
+      fs.unlinkSync(path.join(OUTPUT_DIR, f));
+    }
     console.log(`✅ Approved: ${file} → GoodToGo/`);
     res.json({ success: true, file });
   } catch (err: any) {
@@ -40,8 +48,10 @@ router.post("/api/approve", (req, res) => {
 router.post("/api/reject", (req, res) => {
   const file = renderName(req.body?.file);
   if (!file) { res.status(400).json({ error: "No file specified." }); return; }
-  const filePath = path.join(OUTPUT_DIR, file);
-  if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  for (const f of [file, ...companions(file)]) {
+    const filePath = path.join(OUTPUT_DIR, f);
+    if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+  }
   console.log(`🗑️  Rejected: ${file}`);
   res.json({ success: true });
 });

@@ -1,0 +1,93 @@
+{
+  "number": 1,
+  "title": "YEAR ONE",
+  "month": "2026-12",
+  "release": "2026-12-30",
+  "range": "all",
+  "season": "auto",
+  "lab": "bio",
+  "about": "The first issue, out between Christmas and New Year: the whole story from Swollotto (April 2025) to 6.2.1, then December's news, the monsters home for the holidays, and a happy new year.",
+  "post": {
+    "headline": "The Lab Report #1: Year One",
+    "subtitle": "From a pixel hero called Swollotto to ten hand-drawn monsters that dance, fight and grow with your habits.",
+    "intro": "In January, HabitBeast was an empty repo. Before that it was Swollotto, a habit app with a pixel-art hero and a page of stats. This first Lab Report looks back at how it got from there to ten hand-drawn monsters that dance, fight and grow with your habits, and at everything that shipped in December.",
+    "outro": "Thanks for playing, testing and sending feedback this year. Happy holidays from the lab, and see you in 2027.",
+    "hashtags": ["indiedev", "gamedev", "habits", "reactnative"]
+  },
+  "sections": [
+    {
+      "type": "masthead",
+      "say": ["Ah, Doctor. Come in from ze cold.", "Ze year ends. Let us look back."]
+    },
+    {
+      "type": "gallery",
+      "kicker": "APRIL 2025",
+      "title": "WHERE IT STARTED",
+      "images": [
+        { "src": "stills/swollotto-first-hero.jpg", "caption": "FIRST SKETCH" },
+        { "src": "stills/swollotto-character-sheet.jpg" },
+        { "src": "stills/swollotto-home.jpg" },
+        { "src": "stills/swollotto-habits.jpg" },
+        { "src": "stills/swollotto-leaderboard.jpg" }
+      ],
+      "say": ["Before ze beasts, zere vas Swollotto.", "A pixel hero. Many stats. No monster."]
+    },
+    {
+      "type": "thenNow",
+      "kicker": "FEBRUARY 2026",
+      "title": "THE FIRST SIX",
+      "nowKicker": "DECEMBER 2026",
+      "nowTitle": "SIX BECAME TEN",
+      "then": [
+        { "monster": "1", "art": "git:fc74abb:src/assets/monsters/frank.png" },
+        { "monster": "2", "art": "git:fc74abb:src/assets/monsters/wolf.png" },
+        { "monster": "3", "art": "git:fc74abb:src/assets/monsters/wrapps.png" },
+        { "monster": "4", "art": "git:fc74abb:src/assets/monsters/stumbles.png" },
+        { "monster": "5", "art": "git:fc74abb:src/assets/monsters/murk.png" },
+        { "monster": "6", "art": "git:fc74abb:src/assets/monsters/iggs.png" }
+      ],
+      "say": ["February. Six beasts, drawn by hand.", "December. Zey dance.", "Six became ten, dahling."]
+    },
+    {
+      "type": "timeline",
+      "title": "THE STORY SO FAR",
+      "say": ["Every month, a new experiment.", "Some of zem even vorked."]
+    },
+    {
+      "type": "changelog",
+      "kicker": "DECEMBER · 6.1 → 6.2.1",
+      "title": "NEW THIS MONTH",
+      "items": [
+        "Full-body animation, 48 moves",
+        "Bonder joins the lab",
+        "Emerald rollerblades + new gear",
+        "Battle replays rebuilt",
+        "Hatch your monster on the spot",
+        "Sub-lab for habit stacking",
+        "One-tap logging",
+        "Bigger monsters on Home"
+      ],
+      "monster": "hero",
+      "say": ["Fresh from ze lab zis month.", "Iggs approves. Mostly."]
+    },
+    {
+      "type": "spotlight",
+      "kicker": "NEW IN 6.2",
+      "title": "BONDER JOINS THE LAB",
+      "monster": "11",
+      "outfit": "bare",
+      "moves": ["wave", "flex", "laugh"],
+      "sticker": "NEW MONSTER",
+      "say": ["A new beast joins ze lab.", "Bonder. Be nice to him."]
+    },
+    {
+      "type": "family",
+      "caption": "THE FAMILY · DEC 2026",
+      "say": ["Ze beasts go home for ze holidays.", "Iggs borrowed his cousin's arms.", "Everybody say brain slugs!"]
+    },
+    {
+      "type": "outro",
+      "say": ["New year. New habits. Same beast.", "See you in ze lab, Doctor."]
+    }
+  ]
+}

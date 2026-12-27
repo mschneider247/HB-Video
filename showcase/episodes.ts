@@ -69,7 +69,7 @@ export interface SlotDef {
   initial?: "auto" | "none";
 }
 
-const says = (...kinds: BiteKind[]) => (b: Bite) => kinds.includes(b.kind);
+export const says = (...kinds: BiteKind[]) => (b: Bite) => kinds.includes(b.kind);
 const doing = (habit: string) => (b: Bite) => b.kind === "habit" && b.habit === habit;
 
 const INTRO = (prefer: string[]): SlotDef =>
@@ -120,11 +120,16 @@ function weighted(pool: Bite[], prefer: string[], rng: () => number): Bite {
 
 /** Fill the episode's slots: picks first (as given), then Auto slots by seed, around the takes already in. */
 export function resolveCast(id: EpisodeId, seed: number, choice: CastChoice = {}): Cast {
+  return resolveSlots(SLOTS[id], seed, choice, `cast:${id}`, id);
+}
+
+/** Fill any set of person slots (an episode's, a Lab Report's): picks first, then Auto by seed. `salt` keeps each production's rolls its own. */
+export function resolveSlots(slots: SlotDef[], seed: number, choice: CastChoice, salt: string, id: string): Cast {
   const people = loadPeople();
-  const rng = mulberry32((seed ^ hashSeed(`cast:${id}`)) >>> 0);
+  const rng = mulberry32((seed ^ hashSeed(salt)) >>> 0);
   const cast: Cast = {};
   const taken: Bite[] = [];
-  for (const s of SLOTS[id]) {
+  for (const s of slots) {
     const want = choice[s.key];
     if (!want || want === "auto") continue;
     if (want === "none") {
@@ -138,7 +143,7 @@ export function resolveCast(id: EpisodeId, seed: number, choice: CastChoice = {}
     cast[s.key] = b;
     taken.push(b);
   }
-  for (const s of SLOTS[id]) {
+  for (const s of slots) {
     if (s.key in cast) continue;
     if ((choice[s.key] ?? s.initial ?? "auto") === "none") { cast[s.key] = null; continue; }
     const pool = people.filter(b => s.accepts(b) && !taken.some(t => sameTake(t, b)));
@@ -155,8 +160,12 @@ export function resolveCast(id: EpisodeId, seed: number, choice: CastChoice = {}
 
 /** The slots as the wizard shows them: every bite each one can take, best takes first. */
 export function castOptions(id: EpisodeId) {
+  return slotOptions(SLOTS[id]);
+}
+
+export function slotOptions(slots: SlotDef[]) {
   const people = loadPeople();
-  return SLOTS[id].map(s => {
+  return slots.map(s => {
     const rank = (b: Bite) => { const i = s.prefer.indexOf(b.id); return i < 0 ? s.prefer.length : i; };
     return {
       key: s.key, label: s.label, hint: s.hint, optional: !!s.optional, initial: s.initial ?? "auto",

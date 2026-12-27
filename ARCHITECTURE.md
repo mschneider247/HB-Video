@@ -4,9 +4,10 @@
 
 ## What This Is
 
-A TypeScript/Node.js toolchain for generating videos of **HabitBeast** (indie gamified habit tracker with PvP battles) monsters. Two output channels:
-1. **Social media marketing content**: short vertical videos for TikTok / Instagram / Shorts
-2. **In-app fight scenes**: eventually triggered by PvP battles inside HabitBeast
+A TypeScript/Node.js toolchain for generating videos of **HabitBeast** (indie gamified habit tracker with PvP battles) monsters. Output channels:
+1. **Social media marketing content**: short vertical videos for TikTok / Instagram / Shorts (the episodes)
+2. **The Lab Report**: a monthly newsletter video plus its posts, for Discord / LinkedIn / Medium (since Dec 2026)
+3. **In-app fight scenes**: eventually triggered by PvP battles inside HabitBeast
 
 Since Dec 2026 (app 6.2 / 6.2.1) every video draws the **app's own monster rigs**:
 the rig source in `../habitBeast` runs inside Node, so outfits, moves, limb swaps
@@ -35,9 +36,10 @@ replaced it is retired too (see [Retired](#retired-dec-2026)).
 
 | File | Purpose |
 |------|---------|
-| `server.ts` | Thin Express bootstrap: static serving, output folders, mounts `routes/assets.ts` and `routes/showcase.ts`. |
+| `server.ts` | Thin Express bootstrap: static serving, output folders, mounts `routes/assets.ts`, `routes/showcase.ts` and `routes/newsletter.ts`. |
 | `routes/showcase.ts` | The episodes: `GET /api/episodes` (with each one's person slots and the bites each can take), `GET /api/people/:id/thumb` (a 9:16 still of a bite), `POST /api/generate/episode/:id` (`{aspectRatio, seed, cast}` → `{file, seed, describe, cast}`; a bad pick is a 400), full 1080p in 9:16 / 1:1 / 16:9. The cast is the only option. |
-| `routes/assets.ts` | Review flow: `GET /api/goodtogo`, `POST /api/approve` (Generated/ → GoodToGo/), `POST /api/reject`. |
+| `routes/newsletter.ts` | The Lab Report: `GET /api/reports` (each issue's number, month, season, range, sections and its two person slots), `POST /api/generate/report/:id` (`{aspectRatio: "16:9" \| "1:1", seed, cast}` → `{file, cover, post, posts: {discord, linkedin, medium}, seed, describe, cast}`). Writes `<stem>.mp4`, `<stem>.jpg` (cover) and `<stem>.md` (all three posts). |
+| `routes/assets.ts` | Review flow: `GET /api/goodtogo`, `POST /api/approve` (Generated/ → GoodToGo/), `POST /api/reject`. Both carry a render's companions (same stem, `.md` / `.jpg`) along with the video. |
 | `rig/appRig.ts` | **The bridge.** Bundles the app's rig + constants modules with esbuild into `.cache/appRig.cjs` (rebuilt when anything under `src/components/monster/rig`, `src/constants` or `src/types` is newer), with shims for React Native, Reanimated, Firebase and AsyncStorage, and image `require`s turned into absolute file paths. `loadAppRig()` boots CanvasKit, wires RN Skia's web `JsiSkApi` in as `@shopify/react-native-skia`, and returns `{CanvasKit, Skia, rig}` (rig = namespaces: `draw`, `moves`, `battle`, `idle`, `rigs`, `outfit`, `clothing`, `monsters`, `actions`, `specs`, ...). |
 | `rig/host.ts` | `RigActor` (with `tempo`: moves play faster; `secs(move)` is the sped-up length): a Node port of the host logic in the app's `RiggedMonster.tsx`: loads one monster + outfit (layer order, sleeves, arm drawings, eye states, mouths, shadows, boards / blades, donor limbs and eyes, critters), schedules moves on a timeline (`play`, `playNamed`), seeded idle blinks and critter beats, held-item physics stepped on a fixed frame grid, and `draw(canvas, t, x, y, width)` → the app's `drawRig`. |
 | `rig/layer.ts` | `RigLayer`: an RGBA CanvasKit surface the actors draw into, then unpremultiplied and composited onto the napi canvas frame (optionally at a lower internal scale). |
@@ -72,7 +74,11 @@ replaced it is retired too (see [Retired](#retired-dec-2026)).
 | `utils/busyGuard.ts` | One render at a time (a second request gets a 409 instead of fighting for the CPU). |
 | `utils/ffmpeg.ts` | ffmpeg path discovery (its older clip helpers served the retired pipeline). |
 | `capture/` | Real-app capture pipeline (UiAutomator2 / adb), separate from the rig videos. |
-| `public/` | The wizard: pick an episode → cast it (a thumbnail grid per person slot, Auto by default; picks remembered per episode in localStorage) + aspect ratio → it renders → Reroll (keeps picks, re-rolls Auto) / Keep these people / Change cast / Approve / Discard. Vanilla JS, no build step. |
+| `newsletter/` | 📰 The Lab Report (see below): `issue.ts` (issue + timeline loading, image refs), `season.ts` (the release date picks the dressing), `presenter.ts` (the assistant hosts), `kit.ts` (stage, cards, photos, crossfade), `slides.ts` + `rigSlides.ts` (the section builders), `build.ts` (the running order and cast), `post.ts` (Discord / LinkedIn / Medium). |
+| `LabReport/` | The newsletter's data: `timeline.json` (every release since Swollotto), `issues/YYYY-MM.json`, `stills/` (old screenshots, downsized), `digests/` (from `tools/labReportDigest.ts`). Not under `newsletter/` because Windows folders are case-insensitive. |
+| `tools/labReportDigest.ts` | A month's raw material from the habitBeast repo's git (version bump, commit subjects, new art by kind, release notes touched, a timeline entry stub) → `LabReport/digests/YYYY-MM.md`. Reads dates and subjects only. |
+| `tools/renderIssue.ts` | Render an issue without the server: `npx ts-node --transpile-only tools/renderIssue.ts <YYYY-MM> [seed] [16:9\|1:1] [intro=…] [closer=…] [--stills] [--only=type,…]`. |
+| `public/` | The wizard: pick a format (Shorts / The Lab Report), then an episode or issue → cast it (a thumbnail grid per person slot, Auto by default; picks remembered per episode in localStorage) + aspect ratio → it renders → Reroll (keeps picks, re-rolls Auto) / Keep these people / Change cast / Approve / Discard. A Lab Report result also shows the cover and each post in a tab with a copy button. Vanilla JS, no build step. |
 | `archive/legacy/` | The retired sprite pipeline, kept for reference (not compiled). |
 
 ---
@@ -184,6 +190,38 @@ tape with type-coloured ticks and the playhead. Every turn is a real battle acti
 
 The app repo must have its `node_modules` installed (`canvaskit-wasm`,
 `@shopify/react-native-skia`); HB-Video loads them from there.
+
+---
+
+## The Lab Report
+
+A monthly issue is a JSON file (`LabReport/issues/YYYY-MM.json`) listing sections in
+order; `newsletter/build.ts` turns each into one segment and chains them with 0.4s
+crossfades (no flash cuts). The lab assistant (`Presenter`) stands in a corner and
+says each section's `say` lines in comic bubbles, one assistant sound per line; a
+line lasts 1.5–3s depending on its word count. The person slots are the same machinery
+as the episodes (`resolveSlots` / `slotOptions` in `showcase/episodes.ts`): **Hello**
+(Michael's intro, as a tilted portrait card before the masthead; Auto by default) and
+**Sign-off** (a go-get-it line before the outro; left out by default).
+
+| Section | What it shows |
+|---------|---------------|
+| `masthead` | THE LAB REPORT, the issue number and title, the month, the season's greeting |
+| `gallery` | Old screenshots as phones (tall images) or polaroids, dealt onto the stage |
+| `thenNow` | The original art as specimen cards, a zap, then today's rigs dancing and the newcomers dropping in |
+| `timeline` | The camera pans release to release; long gaps get a dashed track and "N MONTHS LATER" |
+| `changelog` | A paper card whose items tick off like habits, with Iggs cheering |
+| `spotlight` | One monster drops in, gets stickers and runs its moves |
+| `family` | The whole roster in fits (Iggs in his own), snapped into a polaroid |
+| `outro` | The season's title (fireworks in winter), habitbeast.com, FREE TO PLAY · NO ADS · iOS + ANDROID |
+
+`range: "all"` puts every milestone in the timeline; `"month"` only that month's.
+`season: "auto"` picks the dressing from `release` (`newsletter/season.ts`: winter is
+Dec 1 – Jan 20); `"winter"` / `"plain"` force it. Image refs: `stills/<file>`,
+`app:<path>` (habitBeast repo), `git:<rev>:<path>` (pulled with `git show` once and
+cached in `.cache/labreport/git/`).
+
+A 16:9 issue of about 70s renders in a few minutes; `--stills` makes a contact sheet in seconds.
 
 ---
 

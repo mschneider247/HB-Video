@@ -6,6 +6,7 @@ dist/
 blink-output/
 Composed/
 GoodToGo/
+Generated/
 
 # Root-level test videos
 *.mp4

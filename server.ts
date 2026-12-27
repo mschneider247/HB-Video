@@ -6,6 +6,7 @@ import { PORT, MONSTERS_DIR, OUTPUT_DIR, GOOD_TO_GO_DIR, SCREENSHOTS_DIR, COMPOS
 import "./utils/ffmpeg"; // initialises ffmpeg path on import
 import assetsRouter   from "./routes/assets";
 import showcaseRouter from "./routes/showcase";
+import newsletterRouter from "./routes/newsletter";
 
 dotenv.config();
 
@@ -40,7 +41,8 @@ app.use("/clips",       express.static(CLIPS_DIR, {
 
 // API routes
 app.use(assetsRouter);   // GoodToGo listing, approve / reject
-app.use(showcaseRouter); // the 6.2 rig videos + D20 Roll (routes/showcase.ts)
+app.use(showcaseRouter);   // the shorts: four story episodes (routes/showcase.ts)
+app.use(newsletterRouter); // the Lab Report: monthly issues (routes/newsletter.ts)
 
 app.listen(PORT, () => {
   console.log(`HB-Video running at http://localhost:${PORT}`);

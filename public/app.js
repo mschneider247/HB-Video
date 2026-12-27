@@ -1,38 +1,66 @@
-// Wizard flow: pick an episode -> cast it (who plays each person slot, + aspect
-// ratio) -> generate -> watch -> reroll / change cast / approve / discard.
-// The four episodes are stories with no knobs (showcase/episodes.ts) except
-// the cast: each slot (intro, closer, a walk or swim B-roll) takes any real
-// bite of the right kind, or Auto (picked by seed, never the same take
-// twice in one video). Reroll keeps the picks and re-rolls the Auto slots.
-// Picks are remembered per episode (localStorage). Plain vanilla JS,
+// Wizard flow: pick a format (📱 Shorts or 📰 The Lab Report) and an item ->
+// cast it (who plays each person slot, + aspect ratio) -> generate -> watch ->
+// reroll / change cast / approve / discard.
+//
+//   Shorts      the four episodes (showcase/episodes.ts): stories with no knobs
+//               but the cast. For TikTok / Reels / Shorts.
+//   Lab Report  monthly issues (newsletter/, LabReport/issues/*.json): the lab
+//               assistant presents the month, and each render comes with a
+//               cover still and the Discord / LinkedIn / Medium posts.
+//
+// Each slot (intro, closer, a walk or swim B-roll) takes any real bite of the
+// right kind, or Auto (picked by seed, never the same take twice in one
+// video). Reroll keeps the picks and re-rolls the Auto slots. Picks are
+// remembered per episode / issue (localStorage). Plain vanilla JS,
 // re-rendering #app's contents on every screen change.
 
 const EPISODE_ICONS = { meet: "👋", glowup: "✨", fight: "🏊", d20: "🎲" };
 const CAST_KEY = "hbv.casts";
+const FORMAT_KEY = "hbv.format";
+
+const FORMATS = {
+  shorts: {
+    tab: "📱 Shorts", where: "TikTok · Reels · Shorts", title: "Which episode?", back: "← Episodes",
+    sub: "Each one is a little story: real people, Iggs' real phone, and his rig on stage. Voices + app sounds; add music in TikTok.",
+    ratios: [["9:16", "9:16 Vertical"], ["1:1", "1:1 Square"], ["16:9", "16:9 Landscape"]],
+  },
+  report: {
+    tab: "📰 The Lab Report", where: "Discord · LinkedIn · Medium", title: "Which issue?", back: "← Issues",
+    sub: "A monthly issue presented by the lab assistant: the new art, monsters and features, plus the Discord, LinkedIn and Medium posts to go with it. Issues live in LabReport/issues/.",
+    ratios: [["16:9", "16:9 Landscape"], ["1:1", "1:1 Square"]],
+  },
+};
+const POST_TABS = [["discord", "Discord"], ["linkedin", "LinkedIn"], ["medium", "Medium"]];
 
 const state = {
   screen: "pick",      // pick | cast | generating | result
-  episodes: null,      // [{ id, title, story, slots }] from /api/episodes
-  episode: null,
-  aspectRatio: "9:16",
-  casts: loadCasts(),  // { episodeId: { slotKey: biteId | "auto" | "none" } }
-  error: null,         // shown on the pick / cast screen (generation failures)
-  resultFile: null,    // filename staged in Generated/, awaiting approve/discard
-  resultSeed: null,
-  resultDescribe: null,
-  resultCast: null,    // { slotKey: biteId | null }: who actually played each slot
+  format: loadFormat(), // shorts | report
+  lists: { shorts: null, report: null }, // items per format, from /api/episodes and /api/reports
+  loadErrors: {},      // format -> why its list didn't load
+  item: null,          // the picked episode / issue id
+  aspect: { shorts: "9:16", report: "16:9" },
+  casts: loadCasts(),  // { itemKey: { slotKey: biteId | "auto" | "none" } }
+  error: null,         // shown on the cast screen (generation failures)
+  result: null,        // { file, seed, describe, cast, cover?, post?, posts? }: staged in Generated/, awaiting approve/discard
+  postTab: "discord",
   replaceFile: null,   // a render to discard once the next one lands (after "Change cast")
   actionError: null,   // shown on the result screen
 };
 
+/** #report / #shorts in the URL picks the format (bookmarkable); else the last one used. */
+function loadFormat() {
+  const hash = location.hash.slice(1);
+  if (hash in FORMATS) return hash;
+  try { return localStorage.getItem(FORMAT_KEY) === "report" ? "report" : "shorts"; } catch { return "shorts"; }
+}
 function loadCasts() {
   try { return JSON.parse(localStorage.getItem(CAST_KEY)) || {}; } catch { return {}; }
 }
 function saveCasts() {
   try { localStorage.setItem(CAST_KEY, JSON.stringify(state.casts)); } catch { /* private mode */ }
 }
-const castOf = (epId) => state.casts[epId] || (state.casts[epId] = {});
-const slotValue = (ep, slot) => castOf(ep.id)[slot.key] || slot.initial;
+const castOf = (key) => state.casts[key] || (state.casts[key] = {});
+const slotValue = (it, slot) => castOf(it.key)[slot.key] || slot.initial;
 
 // ---- small DOM helpers ----
 function el(tag, className) {
@@ -69,63 +97,109 @@ function pillRow(options, current, onPick) {
     p.type = "button";
     p.className = "pill" + (String(current) === String(id) ? " active" : "");
     p.textContent = label;
-    p.addEventListener("click", () => onPick(id));
+    p.addEventListener("click", () => onPick(id, p));
     row.appendChild(p);
   }
   return row;
 }
 const thumbUrl = (biteId) => `/api/people/${encodeURIComponent(biteId)}/thumb`;
+const videoUrl = (file) => `/videos/${encodeURIComponent(file)}`;
 const personName = (p) => p.charAt(0).toUpperCase() + p.slice(1);
+const titleCase = (s) => s.toLowerCase().replace(/(^|\s)(\w)/g, (_, a, b) => a + b.toUpperCase());
 
-async function loadEpisodes() {
+// ---- the two kinds of item, in one shape: { key, id, icon, title, story, meta, slots } ----
+function episodeItem(ep) {
+  return { key: ep.id, id: ep.id, icon: EPISODE_ICONS[ep.id] || "🎬", title: ep.title, story: ep.story, meta: null, slots: ep.slots || [] };
+}
+function issueItem(is) {
+  const span = is.range === "all" ? `the whole story (${is.milestones} milestones)` : `${is.milestones} milestone${is.milestones === 1 ? "" : "s"}`;
+  const out = new Date(`${is.release}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return {
+    key: `report:${is.id}`, id: is.id, icon: is.season?.id === "winter" ? "❄️" : "📰",
+    title: `#${is.number} · ${titleCase(is.title)}`,
+    story: is.about || `${titleCase(is.monthLabel)}: ${is.sections.join(" → ")}`,
+    meta: `${titleCase(is.monthLabel)} · out ${out} · ${is.season?.label ?? "plain"} · ${span}`,
+    slots: is.slots || [],
+  };
+}
+const itemsOf = (format) => state.lists[format];
+const itemOf = (id) => (itemsOf(state.format) || []).find(i => i.id === id) || { key: id, id, icon: "🎬", title: id, story: "", meta: null, slots: [] };
+const optionOf = (it, biteId) => {
+  for (const slot of it.slots) { const o = slot.options.find(x => x.id === biteId); if (o) return o; }
+  return null;
+};
+
+async function loadList(format) {
   try {
-    state.episodes = (await Api.episodes()).episodes;
+    const items = format === "report"
+      ? (await Api.reports()).issues.map(issueItem)
+      : (await Api.episodes()).episodes.map(episodeItem);
     // Forget picks of bites that are gone from People/people.json.
-    for (const ep of state.episodes) {
-      const cast = castOf(ep.id);
-      for (const slot of ep.slots || []) {
+    for (const it of items) {
+      const cast = castOf(it.key);
+      for (const slot of it.slots) {
         const v = cast[slot.key];
         if (v && v !== "auto" && !(v === "none" && slot.optional) && !slot.options.some(o => o.id === v)) delete cast[slot.key];
       }
     }
     saveCasts();
+    state.lists[format] = items;
   } catch (err) {
-    state.episodes = [];
-    state.error = `Couldn't load the episodes: ${err.message}`;
+    state.lists[format] = [];
+    state.loadErrors[format] = `Couldn't load the ${format === "report" ? "issues" : "episodes"}: ${err.message}`;
   }
-  render();
+  if (state.screen === "pick") render();
 }
-
-const episodeOf = (id) => (state.episodes || []).find(e => e.id === id) || { id, title: id, story: "", slots: [] };
-const optionOf = (ep, biteId) => {
-  for (const slot of ep.slots || []) { const o = slot.options.find(x => x.id === biteId); if (o) return o; }
-  return null;
-};
 
 // ---- screens ----
 function renderPickScreen(root) {
+  const fmt = FORMATS[state.format];
   const wizard = el("div", "wizard");
-  wizard.appendChild(h("div", "screen-title", "Which episode?"));
-  wizard.appendChild(h("div", "screen-sub", "Each one is a little story: real people, Iggs' real phone, and his rig on stage. Voices + app sounds; add music in TikTok."));
-  if (state.error) wizard.appendChild(errorBanner(state.error));
 
-  if (!state.episodes) {
+  const tabs = el("div", "format-tabs");
+  for (const [id, f] of Object.entries(FORMATS)) {
+    const t = document.createElement("button");
+    t.type = "button";
+    t.className = "format-tab" + (id === state.format ? " active" : "");
+    t.innerHTML = `<span class="tab-name"></span><span class="tab-where"></span>`;
+    t.querySelector(".tab-name").textContent = f.tab;
+    t.querySelector(".tab-where").textContent = f.where;
+    t.addEventListener("click", () => {
+      state.format = id;
+      try { localStorage.setItem(FORMAT_KEY, id); } catch { /* private mode */ }
+      render();
+    });
+    tabs.appendChild(t);
+  }
+  wizard.appendChild(tabs);
+
+  wizard.appendChild(h("div", "screen-title", fmt.title));
+  wizard.appendChild(h("div", "screen-sub", fmt.sub));
+  if (state.loadErrors[state.format]) wizard.appendChild(errorBanner(state.loadErrors[state.format]));
+
+  const items = itemsOf(state.format);
+  if (!items) {
     const block = el("div", "loading-block");
     block.appendChild(el("div", "spinner"));
     wizard.appendChild(block);
   } else {
     const grid = el("div", "type-grid");
-    for (const ep of state.episodes) {
+    for (const it of items) {
       const card = document.createElement("button");
       card.type = "button";
       card.className = "type-card";
-      card.innerHTML = `<div class="icon">${EPISODE_ICONS[ep.id] || "🎬"}</div><h3></h3><p></p><p class="cast-line"></p>`;
-      card.querySelector("h3").textContent = ep.title;
-      card.querySelector("p").textContent = ep.story;
-      const picked = (ep.slots || []).filter(s => slotValue(ep, s) !== s.initial).length;
-      card.querySelector(".cast-line").textContent = `${(ep.slots || []).map(s => s.label).join(" · ")}${picked ? ` — ${picked} picked` : " — all Auto"}`;
-      card.addEventListener("click", () => { state.episode = ep.id; state.error = null; state.screen = "cast"; render(); });
+      card.innerHTML = `<div class="icon"></div><h3></h3><p class="meta"></p><p class="story"></p><p class="cast-line"></p>`;
+      card.querySelector(".icon").textContent = it.icon;
+      card.querySelector("h3").textContent = it.title;
+      card.querySelector(".story").textContent = it.story;
+      if (it.meta) card.querySelector(".meta").textContent = it.meta; else card.querySelector(".meta").remove();
+      const picked = it.slots.filter(s => slotValue(it, s) !== s.initial).length;
+      card.querySelector(".cast-line").textContent = `${it.slots.map(s => s.label).join(" · ")}${picked ? ` (${picked} picked)` : " (defaults)"}`;
+      card.addEventListener("click", () => { state.item = it.id; state.error = null; state.screen = "cast"; render(); });
       grid.appendChild(card);
+    }
+    if (!items.length && state.format === "report" && !state.loadErrors.report) {
+      wizard.appendChild(h("div", "screen-sub", "No issues yet: add one to LabReport/issues/ (see README)."));
     }
     wizard.appendChild(grid);
   }
@@ -133,37 +207,39 @@ function renderPickScreen(root) {
 }
 
 function renderCastScreen(root) {
-  const ep = episodeOf(state.episode);
+  const fmt = FORMATS[state.format];
+  const it = itemOf(state.item);
   const wizard = el("div", "wizard wide");
-  wizard.appendChild(backLink("← Episodes", backToPick));
-  wizard.appendChild(h("div", "screen-title", `${EPISODE_ICONS[ep.id] || "🎬"} ${ep.title}`));
-  wizard.appendChild(h("div", "screen-sub", ep.story));
+  wizard.appendChild(backLink(fmt.back, backToPick));
+  wizard.appendChild(h("div", "screen-title", `${it.icon} ${it.title}`));
+  wizard.appendChild(h("div", "screen-sub", it.meta ? `${it.meta}. ${it.story}` : it.story));
   if (state.error) wizard.appendChild(errorBanner(state.error));
 
   const field = el("div", "field");
   field.appendChild(h("label", null, "Aspect ratio"));
-  field.appendChild(pillRow([["9:16", "9:16 Vertical"], ["1:1", "1:1 Square"], ["16:9", "16:9 Landscape"]], state.aspectRatio, (id) => { state.aspectRatio = id; render(); }));
+  if (state.format === "report") field.appendChild(h("div", "hint", "Landscape plays inline on Discord, LinkedIn and Medium. Square fills more of the LinkedIn feed."));
+  field.appendChild(pillRow(fmt.ratios, state.aspect[state.format], (id) => { state.aspect[state.format] = id; render(); }));
   wizard.appendChild(field);
 
-  for (const slot of ep.slots || []) wizard.appendChild(slotField(ep, slot));
+  for (const slot of it.slots) wizard.appendChild(slotField(it, slot));
 
   const btnRow = el("div", "btn-row");
-  btnRow.appendChild(actionButton("btn-primary", "🎬 Generate", () => runGenerate()));
-  btnRow.appendChild(actionButton("btn-ghost", "🎲 Everyone on Auto", () => { state.casts[ep.id] = {}; saveCasts(); render(); }));
+  btnRow.appendChild(actionButton("btn-primary", state.format === "report" ? "📰 Generate issue" : "🎬 Generate", () => runGenerate()));
+  btnRow.appendChild(actionButton("btn-ghost", "↺ Back to defaults", () => { state.casts[it.key] = {}; saveCasts(); render(); }));
   wizard.appendChild(btnRow);
   root.appendChild(wizard);
 }
 
 /** One person slot: Auto, (Leave out), then every bite it can take as a 9:16 thumbnail. ★ = a best take. */
-function slotField(ep, slot) {
+function slotField(it, slot) {
   const field = el("div", "field");
   field.appendChild(h("label", null, slot.label));
   field.appendChild(h("div", "hint", slot.hint));
   const grid = el("div", "cast-grid");
-  const current = slotValue(ep, slot);
+  const current = slotValue(it, slot);
   // Selecting toggles classes in place (no re-render), so the page doesn't jump.
   const pick = (value, card) => {
-    castOf(ep.id)[slot.key] = value;
+    castOf(it.key)[slot.key] = value;
     saveCasts();
     grid.querySelectorAll(".cast-card").forEach(c => c.classList.toggle("active", c === card));
   };
@@ -203,10 +279,13 @@ function castCard(c, current, onPick) {
 }
 
 function renderGeneratingScreen(root) {
+  const it = itemOf(state.item);
   const wizard = el("div", "wizard");
   const block = el("div", "loading-block");
   block.appendChild(el("div", "spinner"));
-  block.appendChild(h("div", null, `Rendering ${episodeOf(state.episode).title}… every frame is drawn, so give it a few minutes.`));
+  block.appendChild(h("div", null, state.format === "report"
+    ? `Rendering ${it.title}… about a minute of video, every frame drawn, then the posts and cover.`
+    : `Rendering ${it.title}… every frame is drawn, so give it a few minutes.`));
   wizard.appendChild(block);
   root.appendChild(wizard);
 }
@@ -223,10 +302,7 @@ async function runAction(apiCall, onSuccess) {
 }
 
 function clearResult() {
-  state.resultFile = null;
-  state.resultSeed = null;
-  state.resultDescribe = null;
-  state.resultCast = null;
+  state.result = null;
   state.actionError = null;
 }
 
@@ -236,7 +312,7 @@ function discardQuietly(file) {
 
 function backToPick() {
   // Best-effort cleanup of an abandoned render so it doesn't sit in Generated/.
-  discardQuietly(state.resultFile);
+  discardQuietly(state.result?.file);
   discardQuietly(state.replaceFile);
   state.replaceFile = null;
   clearResult();
@@ -246,14 +322,14 @@ function backToPick() {
 }
 
 /** Who played each slot in this render; "Keep these people" pins them so a reroll only changes the rest. */
-function castStrip(ep) {
+function castStrip(it) {
   const wrap = el("div", "field");
   wrap.appendChild(h("label", null, "Cast"));
   const row = el("div", "cast-strip");
-  const chosen = castOf(ep.id);
-  for (const slot of ep.slots || []) {
-    const id = state.resultCast?.[slot.key] ?? null;
-    const o = id ? optionOf(ep, id) : null;
+  const chosen = castOf(it.key);
+  for (const slot of it.slots) {
+    const id = state.result.cast?.[slot.key] ?? null;
+    const o = id ? optionOf(it, id) : null;
     const how = (chosen[slot.key] || slot.initial) === "auto" ? "auto" : "picked";
     row.appendChild(castCard(o
       ? { thumb: o.id, who: slot.label, what: `${personName(o.person)} · ${how}`, tip: [o.id, o.line && `“${o.line}”`].filter(Boolean).join("\n") }
@@ -263,16 +339,55 @@ function castStrip(ep) {
   return wrap;
 }
 
+/** The issue's posts: a tab per platform, the text ready to paste, a copy button. Switching tabs doesn't re-render (the video keeps playing). */
+function postsPanel(r) {
+  const wrap = el("div", "field");
+  wrap.appendChild(h("label", null, "Posts"));
+  wrap.appendChild(h("div", "hint", "Written from the issue file, so they match the video. Discord and LinkedIn are plain text; Medium is markdown (paste it, then embed the video where it says)."));
+  const box = el("textarea", "post-text");
+  box.readOnly = true;
+  box.spellcheck = false;
+  const copy = actionButton("btn-ghost", "📋 Copy", async () => {
+    try {
+      await navigator.clipboard.writeText(box.value);
+    } catch {
+      box.select(); document.execCommand("copy");
+    }
+    copy.textContent = "✅ Copied";
+    setTimeout(() => { copy.textContent = "📋 Copy"; }, 1400);
+  });
+  // Fit the box to the post (wrapped lines included), up to a scroll; measured once it's in the page.
+  const fit = () => { box.style.height = "auto"; box.style.height = `${Math.min(box.scrollHeight + 4, 640)}px`; };
+  const show = (tab) => {
+    state.postTab = tab;
+    box.value = r.posts[tab] || "";
+    requestAnimationFrame(fit);
+  };
+  const tabs = pillRow(POST_TABS, state.postTab, (id, pill) => {
+    show(id);
+    tabs.querySelectorAll(".pill").forEach(p => p.classList.toggle("active", p === pill));
+  });
+  const bar = el("div", "btn-row spread");
+  bar.appendChild(tabs);
+  bar.appendChild(copy);
+  wrap.appendChild(bar);
+  wrap.appendChild(box);
+  show(state.postTab);
+  return wrap;
+}
+
 function renderResultScreen(root) {
-  const ep = episodeOf(state.episode);
-  const wizard = el("div", "wizard");
-  wizard.appendChild(backLink("← Episodes", backToPick));
-  wizard.appendChild(h("div", "screen-title", `${EPISODE_ICONS[ep.id] || "🎬"} ${ep.title}`));
+  const fmt = FORMATS[state.format];
+  const it = itemOf(state.item);
+  const r = state.result;
+  const wizard = el("div", "wizard" + (state.format === "report" ? " wide" : ""));
+  wizard.appendChild(backLink(fmt.back, backToPick));
+  wizard.appendChild(h("div", "screen-title", `${it.icon} ${it.title}`));
   if (state.actionError) wizard.appendChild(errorBanner(state.actionError));
 
   const frame = el("div", "video-frame");
   const video = document.createElement("video");
-  video.src = `/videos/${encodeURIComponent(state.resultFile)}`;
+  video.src = videoUrl(r.file);
   video.controls = true;
   video.autoplay = true;
   video.loop = true;
@@ -280,48 +395,70 @@ function renderResultScreen(root) {
   frame.appendChild(video);
   wizard.appendChild(frame);
 
-  if (state.resultCast) wizard.appendChild(castStrip(ep));
-  if (state.resultDescribe) wizard.appendChild(h("div", "seed-tag", state.resultDescribe));
-  if (state.resultSeed != null) wizard.appendChild(h("div", "seed-tag", `seed ${state.resultSeed}`));
+  if (r.posts) {
+    if (r.cover) {
+      const row = el("div", "companions");
+      const img = document.createElement("img");
+      img.src = videoUrl(r.cover); img.alt = "Cover still"; img.className = "cover-thumb";
+      row.appendChild(img);
+      const links = el("div", "companion-links");
+      links.appendChild(h("div", "hint", "Cover still: the thumbnail for Medium and the LinkedIn post. Both files go to GoodToGo/ with the video on Approve."));
+      for (const [file, label] of [[r.cover, "🖼️ Cover .jpg"], [r.post, "📝 All posts .md"]]) {
+        if (!file) continue;
+        const a = document.createElement("a");
+        a.href = videoUrl(file); a.download = file; a.textContent = label; a.className = "btn btn-ghost";
+        links.appendChild(a);
+      }
+      row.appendChild(links);
+      wizard.appendChild(row);
+    }
+    wizard.appendChild(postsPanel(r));
+  }
+
+  if (r.cast) wizard.appendChild(castStrip(it));
+  if (r.describe) wizard.appendChild(h("div", "seed-tag", r.describe));
+  if (r.seed != null) wizard.appendChild(h("div", "seed-tag", `seed ${r.seed}`));
 
   const btnRow = el("div", "btn-row");
   btnRow.appendChild(actionButton("btn-ghost", "🎲 Reroll", () => runGenerate()));
-  const auto = (ep.slots || []).some(s => slotValue(ep, s) === "auto");
-  if (auto && state.resultCast) {
+  const auto = it.slots.some(s => slotValue(it, s) === "auto");
+  if (auto && r.cast) {
     btnRow.appendChild(actionButton("btn-ghost", "📌 Keep these people", (e) => {
-      const cast = castOf(ep.id);
-      for (const slot of ep.slots || []) cast[slot.key] = state.resultCast[slot.key] ?? "none";
+      const cast = castOf(it.key);
+      for (const slot of it.slots) cast[slot.key] = r.cast[slot.key] ?? "none";
       saveCasts();
       e.target.textContent = "📌 Kept: rerolls keep this cast";
       e.target.disabled = true;
     }));
   }
   btnRow.appendChild(actionButton("btn-ghost", "🎭 Change cast", () => {
-    state.replaceFile = state.resultFile;   // discarded once the new render lands, or on ← Episodes
+    state.replaceFile = r.file;   // discarded once the new render lands, or on ← back
     clearResult();
     state.screen = "cast";
     render();
   }));
   btnRow.appendChild(actionButton("btn-success", "✅ Approve → GoodToGo", () =>
-    runAction(() => Api.approve(state.resultFile), () => { clearResult(); state.screen = "pick"; })));
+    runAction(() => Api.approve(r.file), () => { clearResult(); state.screen = "pick"; })));
   btnRow.appendChild(actionButton("btn-danger", "🗑️ Discard", () =>
-    runAction(() => Api.reject(state.resultFile), () => { clearResult(); state.screen = "pick"; })));
+    runAction(() => Api.reject(r.file), () => { clearResult(); state.screen = "pick"; })));
   wizard.appendChild(btnRow);
   root.appendChild(wizard);
 }
 
 async function runGenerate() {
   const from = state.screen;                // "cast" or "result" (reroll)
-  const previousFile = from === "result" ? state.resultFile : state.replaceFile;
+  const previousFile = from === "result" ? state.result?.file : state.replaceFile;
+  const it = itemOf(state.item);
   state.screen = "generating";
   state.error = null;
   render();
   try {
-    const resp = await Api.generate(state.episode, { aspectRatio: state.aspectRatio, cast: castOf(state.episode) });
-    state.resultFile = resp.file;
-    state.resultSeed = resp.seed ?? null;
-    state.resultDescribe = resp.describe ?? null;
-    state.resultCast = resp.cast ?? null;
+    const opts = { aspectRatio: state.aspect[state.format], cast: castOf(it.key) };
+    const resp = state.format === "report" ? await Api.generateReport(it.id, opts) : await Api.generate(it.id, opts);
+    state.result = {
+      file: resp.file, seed: resp.seed ?? null, describe: resp.describe ?? null, cast: resp.cast ?? null,
+      cover: resp.cover ?? null, post: resp.post ?? null, posts: resp.posts ?? null,
+    };
     state.actionError = null;
     state.screen = "result";
     // The new render replaces the old one: clean it up.
@@ -345,4 +482,5 @@ function render() {
 }
 
 render();
-loadEpisodes();
+loadList("shorts");
+loadList("report");

@@ -24,6 +24,11 @@ const Api = {
   episodes: () => getJson("/api/episodes"),
   /** opts: { aspectRatio, seed?, cast: { slotKey: biteId | "auto" | "none" } } → { file, seed, describe, cast } */
   generate: (episode, opts) => postJson(`/api/generate/episode/${encodeURIComponent(episode)}`, opts),
+  /** The Lab Report issues (routes/newsletter.ts → LabReport/issues/*.json). */
+  reports: () => getJson("/api/reports"),
+  /** opts: { aspectRatio: "16:9" | "1:1", seed?, cast: { intro, closer } } → { file, cover, post, posts: { discord, linkedin, medium }, seed, describe, cast } */
+  generateReport: (issue, opts) => postJson(`/api/generate/report/${encodeURIComponent(issue)}`, opts),
+  /** Moves / deletes the video and its companions (.md, .jpg) together. */
   approve: (file) => postJson("/api/approve", { file }),
   reject:  (file) => postJson("/api/reject", { file }),
 };

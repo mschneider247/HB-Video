@@ -1,0 +1,95 @@
+{
+  "about": "Every release worth telling, from Swollotto on: the all-time history every Lab Report draws its timeline from. A monthly issue shows the milestones inside its month; an all-time issue shows them all. Add the month's milestone(s) here when you write its issue. `title` and `line` go on screen (plain English, short); `post` is the sentence the written post uses. Facts are checked against git history (habitBeast, swolLotto) and the release checklists. Images: stills/<file> (LabReport/stills), app:<path> (the habitBeast repo), git:<rev>:<path> (a file from habitBeast's history).",
+  "milestones": [
+    {
+      "date": "2025-04",
+      "app": "Swollotto",
+      "version": null,
+      "title": "SWOLLOTTO",
+      "line": "A pixel hero, six stats and daily habits",
+      "post": "It started as Swollotto (April–May 2025), a habit app with a pixel-art hero, a character sheet of stats and a leaderboard. No monsters yet.",
+      "image": "stills/swollotto-home.jpg"
+    },
+    {
+      "date": "2026-02",
+      "app": "HabitBeast",
+      "version": "1.0",
+      "title": "HABITBEAST HATCHES",
+      "line": "Six hand-drawn monsters, habits and battles",
+      "post": "HabitBeast swapped the hero for a monster you raise. Version 1.0 had six hand-drawn monsters, habit tracking and turn-based battles.",
+      "image": "stills/hb-first-six.jpg"
+    },
+    {
+      "date": "2026-03",
+      "app": "HabitBeast",
+      "version": "1.1",
+      "title": "LEADERBOARDS + THE CLOSET",
+      "line": "Rankings, outfits, and the Steam and Chem labs",
+      "post": "1.1 added global and friends leaderboards, the Closet (hats, pants and capes that unlock as you level), two lab themes and a rebuilt meals tracker. The first iOS build followed.",
+      "image": "stills/hb-1-leaderboard.jpg"
+    },
+    {
+      "date": "2026-04",
+      "app": "HabitBeast",
+      "version": "2.0",
+      "title": "MONSTERS GET FACES",
+      "line": "Eyes, mouths and moods that follow your habits",
+      "post": "2.0 gave the monsters faces: eyes that roll, mouths, expressions, and a mood that follows how your habits are going.",
+      "image": "stills/hb-2-dressup.jpg"
+    },
+    {
+      "date": "2026-05",
+      "app": "HabitBeast",
+      "version": "3.0",
+      "title": "RANKED BATTLES",
+      "line": "Rivals, bots and combat stats",
+      "post": "3.x brought ranked battles against rivals and bots, combat stats, and ranked moves that are spent win or lose.",
+      "image": "stills/hb-3-ranked.jpg"
+    },
+    {
+      "date": "2026-06",
+      "app": "HabitBeast",
+      "version": "4.0",
+      "title": "SIX CLASSES",
+      "line": "One class for every habit category",
+      "post": "4.0 added six classes, one per habit category (Reanimator, Apothecary, Sanitarian, Mesmerist, Artificer, Alienist), and a new onboarding.",
+      "image": "stills/hb-4-classes.jpg"
+    },
+    {
+      "date": "2026-07",
+      "app": "HabitBeast",
+      "version": "5.9",
+      "title": "THE DIG",
+      "line": "Climb out of the silo. Your habits set the difficulty.",
+      "post": "5.9 opened The Dig: climb out of a silo whose difficulty follows your habits. It quickly became the most played part of the game. The Bio Lab theme and habit combos landed the same month.",
+      "image": "app:store-assets/6.0.0/play/01-dig.jpg"
+    },
+    {
+      "date": "2026-10",
+      "app": "HabitBeast",
+      "version": "5.9.9",
+      "title": "ROLL THE D20",
+      "line": "A daily roll, random events and habit bounties",
+      "post": "October added the daily D20 with random events and habit bounties, an eReader with bookshelves, and voice dictation for TODOs and timers.",
+      "image": "app:store-assets/6.0.0/play/07-d20.jpg"
+    },
+    {
+      "date": "2026-11",
+      "app": "HabitBeast",
+      "version": "6.0",
+      "title": "VERSION 6.0",
+      "line": "New dice for every lab, dig bosses, a guest start",
+      "post": "6.0 redrew the D20 for every lab (plus a die with teeth), toughened The Dig's bosses and let new players start as a guest.",
+      "image": "app:store-assets/6.0.0/play/04-boss.jpg"
+    },
+    {
+      "date": "2026-12",
+      "app": "HabitBeast",
+      "version": "6.2",
+      "title": "FULL-BODY BEASTS",
+      "line": "All ten monsters animated, and Bonder joins",
+      "post": "6.1 to 6.2.1 rigged every monster for full-body animation with a 48-move library, added Bonder, rebuilt battle replays and put bigger monsters on Home.",
+      "image": "stills/hb-6-home-lv62.jpg"
+    }
+  ]
+}
