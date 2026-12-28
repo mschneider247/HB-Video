@@ -26,7 +26,7 @@ import { drawSticker } from "../showcase/popups";
 import { sfx, cues, AudioCue } from "../showcase/sfx";
 import { HERO } from "../showcase/hero";
 import { Presenter, timeLines, linesAt, linesEnd } from "./presenter";
-import { ReportCtx, drawStage, drawFront, crossfade, drawHeader, drawPaperCard, inkText, loadRef, popIn, INK, GOLD } from "./kit";
+import { ReportCtx, drawStage, drawFront, crossfade, drawHeader, drawPaperCard, drawSpecimen, inkText, loadRef, popIn, INK, GOLD } from "./kit";
 import type { Section } from "./issue";
 import type { Slide } from "./slides";
 import type { Segment } from "../showcase/encode";
@@ -40,16 +40,16 @@ const TEMPO = 1.15;
 
 /** Dances that read in a crowd (RIG_LIBRARY names); walking ones are fine here, nobody is on blades. */
 const DANCES = ["floss", "disco", "robot", "sprinkler", "chicken", "moonwalk", "zombie", "squats", "antiGrav", "hops", "march", "dab", "footTap", "cheer", "flex", "tPose"];
-const POSES = ["tada", "dab", "tPose", "cheer", "flex", "jump", "laugh", "rainbow", "wave", "hops"];
+export const POSES = ["tada", "dab", "tPose", "cheer", "flex", "jump", "laugh", "rainbow", "wave", "hops"];
 
 function slide(k: ReportCtx, seconds: number, describe: string, audio: AudioCue[], draw: Segment["draw"]): Slide {
   return { frames: Math.round(seconds * k.fps), seconds, describe, audio, flashIn: false, draw };
 }
 
 /** A monster standing on the stage: its actor and where its art box goes. */
-interface Standee { m: RigMonster; actor: RigActor; x: number; feetY: number; w: number; ground: number }
+export interface Standee { m: RigMonster; actor: RigActor; x: number; feetY: number; w: number; ground: number }
 
-function standee(rt: SkiaRuntime, m: RigMonster, x: number, feetY: number, w: number, o: { outfit?: RigOutfit; facing?: 1 | -1; mood?: "happy" | "excited" | "okay"; seed: number; fps: number }): Standee {
+export function standee(rt: SkiaRuntime, m: RigMonster, x: number, feetY: number, w: number, o: { outfit?: RigOutfit; facing?: 1 | -1; mood?: "happy" | "excited" | "okay"; seed: number; fps: number }): Standee {
   const actor = RigActor.create(rt, { monsterId: m.id, outfit: o.outfit ?? {}, facing: o.facing, mood: o.mood ?? "happy", seed: o.seed, fps: o.fps, tempo: TEMPO });
   return { m, actor, x, feetY, w, ground: groundY(rt, m.id) };
 }
@@ -67,9 +67,9 @@ function keepDancing(s: Standee, pool: string[], from: number, until: number, rn
 }
 
 /** Evenly along [x0, x1]. */
-const spread = (n: number, x0: number, x1: number) => Array.from({ length: n }, (_, i) => (n === 1 ? (x0 + x1) / 2 : x0 + ((x1 - x0) * i) / (n - 1)));
+export const spread = (n: number, x0: number, x1: number) => Array.from({ length: n }, (_, i) => (n === 1 ? (x0 + x1) / 2 : x0 + ((x1 - x0) * i) / (n - 1)));
 
-function drawStandees(layer: RigLayer, ctx: SKRSContext2D, list: Standee[], t: number, dy: (s: Standee) => number = () => 0): void {
+export function drawStandees(layer: RigLayer, ctx: SKRSContext2D, list: Standee[], t: number, dy: (s: Standee) => number = () => 0): void {
   layer.begin();
   for (const s of list) layer.draw(s.actor, t, s.x - s.w / 2, boxTop(s.feetY + dy(s), s.w, s.ground), s.w);
   layer.composite(ctx);
@@ -154,12 +154,7 @@ export async function buildThenNow(k: ReportCtx, s: Of<"thenNow">): Promise<Slid
         const dt = t - cardAt[i];
         if (dt < 0) return;
         const jx = charge ? (Math.sin(f * 2.3 + i) * unit * 0.006 * charge) : 0;
-        drawPaperCard(ctx, { cx: fx[i] + jx, cy: cardY, w: cardW, h: cardH, tilt: (i % 2 ? 3 : -3), unit, scale: popIn(dt) }, (c, w, h) => {
-          const pad = w * 0.08;
-          const side = w - pad * 2;
-          c.drawImage(o.img, pad, pad, side, side * (o.img.height / o.img.width));
-          inkText(c, o.m.name, { x: w / 2, y: h - pad - h * 0.13, size: h * 0.1, maxW: w * 0.9, align: "center", maxLines: 1 });
-        });
+        drawSpecimen(ctx, o.img, o.m.name, { cx: fx[i] + jx, cy: cardY, w: cardW, h: cardH, tilt: (i % 2 ? 3 : -3), unit, scale: popIn(dt) });
       });
       if (charge > 0) for (const x of fx) drawBolts(ctx, f, W, x, cardY, cardW * 1.4, unit, k.accent, clamp01(charge * 1.4));
     }
@@ -202,7 +197,7 @@ export async function buildChangelog(k: ReportCtx, s: Of<"changelog">): Promise<
   }
   const card = side
     ? { cx: x0 + cw * 0.37, cy: H * 0.53, w: cw * 0.64, h: H * 0.8 }
-    : wide ? { cx: x0 + cw * 0.5, cy: H * 0.53, w: cw * 0.78, h: H * 0.8 } : { cx: W / 2, cy: H * 0.37, w: W * 0.88, h: H * 0.66 };
+    : wide ? { cx: x0 + cw * 0.5, cy: H * 0.53, w: cw * 0.78, h: H * 0.8 } : { cx: W * 0.52, cy: H * 0.325, w: W * 0.88, h: H * 0.58 };
   const audio = cues(sfx("modalOpen", 0.1), ...at.map(a => sfx("habitComplete", a + 0.2, { gain: 0.35 })), side ? sfx("monsterWelcome", last + 0.4, { gain: 0.7 }) : null, ...pres.audio());
 
   return slide(k, END, `changelog of ${items.length}${side ? " + " + side.m.name : ""}`, audio, async (ctx, f, env) => {
@@ -301,29 +296,39 @@ export async function buildSpotlight(k: ReportCtx, s: Of<"spotlight">): Promise<
 
 // ---------------------------------------------------------------- family photo
 
-export async function buildFamily(k: ReportCtx, s: Of<"family">): Promise<Slide> {
-  const { W, H, fps, season } = k;
-  const unit = unitOf(k), wide = wideOf(k);
-  const rt = await loadAppRig();
+export interface Row { x0: number; x1: number; feet: number }
+
+/**
+ * The whole roster in two rows, dressed from the seed (Iggs in his own Closet,
+ * front and centre): the bigs at the back, the smalls in front, everyone
+ * facing the middle. No more than `cap` wide each.
+ */
+export function rosterLineup(k: ReportCtx, rt: SkiaRuntime, backRow: Row, frontRow: Row, cap: number) {
+  const { W, fps } = k;
   const roster = rigRoster(rt);
-  const rng = mulberry32(k.seed ^ 0xfa11);
   const bigs = roster.filter(m => m.big);
   const smalls = roster.filter(m => !m.big);
-  // Iggs front and centre.
   const hero = smalls.find(m => m.id === HERO.monsterId);
   const rest = smalls.filter(m => m !== hero);
   const frontList = hero ? [...rest.slice(0, Math.floor(rest.length / 2)), hero, ...rest.slice(Math.floor(rest.length / 2))] : smalls;
-
-  const backRow = wide ? { x0: W * 0.33, x1: W * 0.9, feet: H * 0.73 } : { x0: W * 0.15, x1: W * 0.85, feet: H * 0.5 };
-  const frontRow = wide ? { x0: W * 0.3, x1: W * 0.93, feet: H * 0.98 } : { x0: W * 0.12, x1: W * 0.88, feet: H * 0.74 };
   const mid = (frontRow.x0 + frontRow.x1) / 2;
   const bx = spread(bigs.length, backRow.x0, backRow.x1), fx = spread(frontList.length, frontRow.x0, frontRow.x1);
   const bGap = bigs.length > 1 ? bx[1] - bx[0] : W * 0.2, fGap = frontList.length > 1 ? fx[1] - fx[0] : W * 0.2;
   const dress = (m: RigMonster) => (m.id === HERO.monsterId ? HERO.outfit : randomOutfit(rt, m.id, mulberry32((k.seed ^ 0x9e37) + Number(m.id) * 101)));
-  const backs = bigs.map((m, i) => standee(rt, m, bx[i], backRow.feet, Math.min(wide ? H * 0.5 : W * 0.32, bGap * 1.6), { outfit: dress(m), facing: bx[i] < mid ? 1 : -1, seed: k.seed + 300 + i * 7, fps }));
-  const fronts = frontList.map((m, i) => standee(rt, m, fx[i], frontRow.feet, Math.min(wide ? H * 0.5 : W * 0.32, fGap * 1.6), { outfit: dress(m), facing: fx[i] < mid ? 1 : -1, seed: k.seed + 400 + i * 7, fps }));
-  const everyone = [...backs, ...fronts];
-  const iggs = fronts.find(f => f.m.id === HERO.monsterId);
+  const backs = bigs.map((m, i) => standee(rt, m, bx[i], backRow.feet, Math.min(cap, bGap * 1.6), { outfit: dress(m), facing: bx[i] < mid ? 1 : -1, seed: k.seed + 300 + i * 7, fps }));
+  const fronts = frontList.map((m, i) => standee(rt, m, fx[i], frontRow.feet, Math.min(cap, fGap * 1.6), { outfit: dress(m), facing: fx[i] < mid ? 1 : -1, seed: k.seed + 400 + i * 7, fps }));
+  return { backs, fronts, everyone: [...backs, ...fronts], iggs: fronts.find(f => f.m.id === HERO.monsterId) };
+}
+
+export async function buildFamily(k: ReportCtx, s: Of<"family">): Promise<Slide> {
+  const { W, H, fps, season } = k;
+  const unit = unitOf(k), wide = wideOf(k);
+  const rt = await loadAppRig();
+  const rng = mulberry32(k.seed ^ 0xfa11);
+  const { everyone, iggs } = rosterLineup(k, rt,
+    wide ? { x0: W * 0.33, x1: W * 0.9, feet: H * 0.73 } : { x0: W * 0.15, x1: W * 0.85, feet: H * 0.5 },
+    wide ? { x0: W * 0.3, x1: W * 0.93, feet: H * 0.98 } : { x0: W * 0.12, x1: W * 0.88, feet: H * 0.74 },
+    wide ? H * 0.5 : W * 0.32);
 
   const lines = timeLines(s.say, 0.4);
   const pres = await Presenter.create({ W, H, lines, mode: "corner", enterAt: -1, hat: hat(k), seed: k.seed + 6 });

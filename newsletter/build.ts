@@ -6,19 +6,21 @@
 //   intro    Michael says hi before the masthead (optional, Auto by default)
 //   closer   someone says go get it, right before the outro (optional, off)
 //
-// Besides the video, every render writes its companions next to it:
-//   <name>.md    the Discord / LinkedIn / Medium posts (newsletter/post.ts)
-//   <name>.jpg   a cover still: the masthead, settled (for Medium / LinkedIn)
+// The issue's images are its pages (newsletter/pages.ts), drawn by writeStills:
+// a few composite posters, not a frame per section. Without people (images
+// only) the person slots are skipped: they only exist in the video.
+// newsletter/output.ts puts it all in a folder.
 // ----------------------------------------------------------------
 import * as fs from "fs";
+import * as path from "path";
 import { createCanvas } from "@napi-rs/canvas";
 import { skinAccent } from "../d20/render";
 import { SlotDef, CastChoice, resolveSlots, slotOptions, says } from "../showcase/episodes";
-import type { Segment } from "../showcase/encode";
 import { sfx } from "../showcase/sfx";
-import { loadIssue, Issue, Section, monthLabel, milestonesFor } from "./issue";
+import { loadIssue, Issue, Section, PageType, monthLabel, milestonesFor } from "./issue";
 import { seasonFor, Season } from "./season";
 import { ReportCtx, reportStage } from "./kit";
+import { buildPage } from "./pages";
 import { Slide, buildMasthead, buildGallery, buildTimeline, buildOutro, buildCreatorCard } from "./slides";
 import { buildThenNow, buildChangelog, buildSpotlight, buildFamily } from "./rigSlides";
 
@@ -30,16 +32,23 @@ export const REPORT_SLOTS: SlotDef[] = [
     prefer: ["michael-cta-tube", "michael-cta-ferns", "swimmer-cta-selfie"], optional: true, initial: "none" },
 ];
 
-export interface ReportOpts { W: number; H: number; fps: number; seed: number }
+export interface ReportOpts {
+  W: number; H: number; fps: number; seed: number;
+  /** Build the person slots (default true). Off for images only: no voices or footage are read. */
+  people?: boolean;
+}
+
+/** One image of the issue, as written by writeStills: `page` is its index in issue.pages. */
+export interface StillFile { file: string; caption: string; type: PageType; page: number }
 
 export interface BuiltReport {
-  segments: Segment[];
+  segments: Slide[];
   describe: string;
   cast: Record<string, string | null>;
   issue: Issue;
   season: Season;
-  /** Draws the cover still (the masthead, settled) to a JPEG. */
-  writeCover(file: string): Promise<void>;
+  /** Draws the issue's pages into `dir` as 01-<name>.jpg, 02-…, in posting order. */
+  writeStills(dir: string): Promise<StillFile[]>;
 }
 
 /** For the wizard: every issue with what it covers and its slots. */
@@ -48,7 +57,7 @@ export function reportSummary(issue: Issue) {
   return {
     id: issue.id, number: issue.number, title: issue.title, month: issue.month, monthLabel: monthLabel(issue.month),
     release: issue.release, range: issue.range, milestones: milestonesFor(issue).length,
-    season: { id: season.id, label: season.label }, sections: issue.sections.map(s => s.type), about: issue.about ?? null,
+    season: { id: season.id, label: season.label }, pages: issue.pages.map(p => p.type), sections: issue.sections.map(s => s.type), about: issue.about ?? null,
     slots: slotOptions(REPORT_SLOTS),
   };
 }
@@ -60,7 +69,8 @@ export function resolveReportCast(issueId: string, seed: number, choice: CastCho
 export async function buildReport(issueId: string, o: ReportOpts, choice: CastChoice = {}): Promise<BuiltReport> {
   const issue = loadIssue(issueId);
   const season = seasonFor(issue.release, issue.season);
-  const cast = resolveReportCast(issueId, o.seed, choice);
+  const people = o.people ?? true;
+  const cast = people ? resolveReportCast(issueId, o.seed, choice) : { intro: null, closer: null };
   const stage = await reportStage(issue.lab, o.W, o.H);
   const base = { ...o, issue, season, lab: issue.lab, accent: skinAccent(issue.lab), stage };
 
@@ -76,14 +86,12 @@ export async function buildReport(issueId: string, o: ReportOpts, choice: CastCh
 
   const segments: Slide[] = [];
   let T0 = 0;
-  let masthead: { slide: Slide; k: ReportCtx } | null = null;
   for (const p of order) {
     const k: ReportCtx = { ...base, T0 };
     const slide = "person" in p
       ? await buildCreatorCard(k, cast[p.person]!, p.person)
       : await buildSection(k, p.section);
     if (!slide) continue;
-    if ("section" in p && p.section.type === "masthead" && !masthead) masthead = { slide, k };
     segments.push(slide);
     T0 += slide.frames / o.fps;
   }
@@ -92,15 +100,23 @@ export async function buildReport(issueId: string, o: ReportOpts, choice: CastCh
   return {
     segments, issue, season, cast: ids,
     describe: `#${issue.number} ${issue.title} (${season.id}, ${issue.range}): ${segments.map(s => s.describe).join(" → ")}`,
-    async writeCover(file: string) {
-      const first = masthead ?? (segments[0] ? { slide: segments[0], k: { ...base, T0: 0 } } : null);
-      if (!first) return;
+    async writeStills(dir: string) {
+      fs.mkdirSync(dir, { recursive: true });
+      const out: StillFile[] = [];
       const c = createCanvas(o.W, o.H);
       const ctx = c.getContext("2d");
-      // Late in the masthead: card landed, title in, greeting up, a line in her bubble.
-      const f = Math.min(first.slide.frames - 1, Math.round(Math.min(first.slide.seconds - 0.3, 2.4) * o.fps));
-      await first.slide.draw(ctx, f, { prev: null });
-      fs.writeFileSync(file, await c.encode("jpeg", 90));
+      for (const [i, page] of issue.pages.entries()) {
+        // Each page at its own moment of the snow, so no two look alike.
+        const img = await buildPage({ ...base, T0: 3 + i * 4.3 }, page);
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = "#000"; ctx.fillRect(0, 0, o.W, o.H);
+        await img.draw(ctx);
+        const file = `${String(i + 1).padStart(2, "0")}-${img.name}.jpg`;
+        fs.writeFileSync(path.join(dir, file), await c.encode("jpeg", 92));
+        out.push({ file, caption: img.caption, type: page.type, page: i });
+      }
+      return out;
     },
   };
 }

@@ -32,6 +32,25 @@ const TRANSCRIPTS = path.join(PEOPLE_DIR, "transcripts");
 const CACHE = path.join(__dirname, "..", ".cache", "people");
 const FPS = 30;
 
+/**
+ * ffmpeg, synchronously, once more if the first try fails (a one-off failure has cost a
+ * whole render before). ffmpeg's own error text goes into the thrown message: by default
+ * Node sends it to the server console and the wizard showed only the command line.
+ */
+function ffmpegSync(args: string[], what: string) {
+  if (!FFMPEG_PATH) throw new Error("ffmpeg not found: can't read people footage.");
+  let last = "";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      execFileSync(FFMPEG_PATH, args, { stdio: ["ignore", "ignore", "pipe"] });
+      return;
+    } catch (err: any) {
+      last = String(err?.stderr ?? "").trim().split(/\r?\n/).slice(-3).join(" / ") || err?.message || String(err);
+    }
+  }
+  throw new Error(`ffmpeg couldn't ${what}: ${last}`);
+}
+
 export type BiteKind = "intro" | "testimonial" | "cta" | "habit" | "reaction" | "cameo";
 
 export interface BiteSpec {
@@ -158,7 +177,7 @@ function loadWords(spec: BiteSpec): Word[] {
 /** Display size of a phone clip (rotation applied, as ffmpeg decodes it). */
 function displaySize(file: string): [number, number] {
   const probe = FFMPEG_PATH!.replace(/ffmpeg(\.exe)?$/i, "ffprobe$1");
-  const out = execFileSync(probe, ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:stream_side_data=rotation", "-of", "json", file], { encoding: "utf-8" });
+  const out = execFileSync(probe, ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:stream_side_data=rotation", "-of", "json", file], { encoding: "utf-8", stdio: ["ignore", "pipe", "pipe"] });
   const s = JSON.parse(out).streams?.[0] ?? {};
   const rot = Math.abs(Number(s.side_data_list?.find((d: any) => d.rotation != null)?.rotation ?? 0)) % 180;
   return rot === 90 ? [s.height, s.width] : [s.width, s.height];
@@ -178,8 +197,8 @@ function frameCut(spec: BiteSpec, src: string, W: number, H: number): { at(t: nu
       fs.mkdirSync(dir, { recursive: true });
       const [sw, sh] = displaySize(src);
       const vf = spec.fit === "card" ? cardFilter(spec, sw, sh, W, H) : coverFilter(spec, sw, sh, W, H);
-      execFileSync(FFMPEG_PATH, ["-v", "error", "-ss", String(spec.in), "-i", src, "-t", String(spec.out - spec.in),
-        "-filter_complex", vf, "-q:v", "2", path.join(dir, "%04d.jpg")]);
+      ffmpegSync(["-y", "-v", "error", "-ss", String(spec.in), "-i", src, "-t", String(spec.out - spec.in),
+        "-filter_complex", vf, "-q:v", "2", path.join(dir, "%04d.jpg")], `cut the frames of ${spec.id} (${spec.file})`);
       fs.writeFileSync(stamp, sig);
     }
     return (list = fs.readdirSync(dir).filter(f => f.endsWith(".jpg")).sort());
@@ -259,8 +278,11 @@ function extractVoice(spec: BiteSpec, src: string): string {
   const sig = `${fs.statSync(src).mtimeMs}|${spec.in}|${spec.out}`;
   const stamp = out + ".source";
   if (!fs.existsSync(out) || !fs.existsSync(stamp) || fs.readFileSync(stamp, "utf-8") !== sig) {
-    execFileSync(FFMPEG_PATH!, ["-y", "-v", "error", "-ss", String(spec.in), "-i", src, "-t", String(spec.out - spec.in), "-vn",
-      "-af", "highpass=f=90,loudnorm=I=-16:TP=-1.5:LRA=9,aresample=48000", "-ac", "2", out]);
+    // Into a temp file, then renamed: a failed run never leaves a half-written voice behind.
+    const tmp = path.join(CACHE, `${spec.id}.tmp.wav`);
+    ffmpegSync(["-y", "-v", "error", "-ss", String(spec.in), "-i", src, "-t", String(spec.out - spec.in), "-vn",
+      "-af", "highpass=f=90,loudnorm=I=-16:TP=-1.5:LRA=9,aresample=48000", "-ac", "2", tmp], `cut the voice of ${spec.id} (${spec.file})`);
+    fs.renameSync(tmp, out);
     fs.writeFileSync(stamp, sig);
   }
   return out;

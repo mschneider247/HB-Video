@@ -2,7 +2,10 @@
 // 📰 The Lab Report's data: issues (LabReport/issues/<YYYY-MM>.json) and
 // the all-time timeline (LabReport/timeline.json).
 //
-// An issue is a list of sections the lab assistant presents in order
+// An issue has two lists. `pages` are its images, a few composite posters
+// that tell the story (newsletter/pages.ts), each with its part of the
+// story in words: the posts are written from them (newsletter/post.ts).
+// `sections` are the video's running order, which the lab assistant presents
 // (newsletter/slides.ts, newsletter/rigSlides.ts). Its `range` picks which
 // timeline milestones its timeline section shows: its own month ("month",
 // the default: last month's changes) or everything from Swollotto on
@@ -56,6 +59,35 @@ export type Section =
 
 export type SectionType = Section["type"];
 
+/** A crop of an image ref: [x, y, w, h] in the source's pixels. */
+export type Crop = [number, number, number, number];
+
+/**
+ * The words that go with a page. `story` is the article's paragraphs for it
+ * (Medium; LinkedIn uses the first); `short` is its one-liner (Discord);
+ * `say` is her line on the image; `heading` titles it in the article.
+ */
+type PageText = { heading?: string; story: string[]; short?: string; say?: string };
+
+/** A labelled pointer at part of a monster on the `now` page. */
+export interface Callout { text: string; at: "head" | "arms" | "legs" | "feet" }
+
+/**
+ * One of the issue's images (newsletter/pages.ts draws them):
+ *   cover  the masthead, a polaroid of where it started, an arrow to the whole roster posing now
+ *   then   old screenshots beside the first monster art: what came before
+ *   road   the timeline as a board-game path, one stop per release, YOU ARE HERE at the end
+ *   now    the month's star monster and Iggs mid-move (onion-skinned), with callouts, a stamp and the sign-off
+ */
+export type Page =
+  | ({ type: "cover"; then?: { src: string; crop?: Crop; caption?: string }; nowCaption?: string } & PageText)
+  | ({ type: "then"; kicker?: string; title: string; phones: string[]; art: { monster: string; art: string }[]; gap?: string } & PageText)
+  | ({ type: "road"; title?: string } & PageText)
+  | ({ type: "now"; kicker?: string; title: string; star: string; starTag?: string; starMove?: string; heroMoves?: string[]; callouts?: Callout[]; stamp?: string } & PageText);
+
+export type PageType = Page["type"];
+const PAGE_TYPES: PageType[] = ["cover", "then", "road", "now"];
+
 export interface Issue {
   /** The file name: YYYY-MM. */
   id: string;
@@ -70,7 +102,11 @@ export interface Issue {
   season: SeasonId | "auto";
   lab: LabStyle;
   about?: string;
-  post: { headline: string; subtitle?: string; intro: string; outro: string; hashtags?: string[] };
+  /** The posts' own words: `teaser` is Discord's one-line hook (the intro's first sentence without it). */
+  post: { headline: string; subtitle?: string; teaser?: string; intro: string; outro: string; hashtags?: string[] };
+  /** The images, in posting order, each with its part of the story. */
+  pages: Page[];
+  /** The video's running order. */
   sections: Section[];
 }
 
@@ -100,6 +136,15 @@ function parseIssue(id: string, text: string): Issue {
   need(typeof raw.title === "string" && raw.title.trim(), "needs a `title`.");
   need(/^\d{4}-\d{2}-\d{2}$/.test(raw.release ?? ""), "needs a `release` date (YYYY-MM-DD).");
   need(raw.post && typeof raw.post.intro === "string" && typeof raw.post.outro === "string", "needs `post.intro` and `post.outro`.");
+  need(Array.isArray(raw.pages) && raw.pages.length, "needs `pages` (the images and the story told with them).");
+  raw.pages.forEach((p: any, i: number) => {
+    const at = `page ${i + 1}`;
+    need(PAGE_TYPES.includes(p?.type), `${at} has an unknown type "${p?.type}" (try: ${PAGE_TYPES.join(", ")}).`);
+    need(Array.isArray(p.story) && p.story.every((l: unknown) => typeof l === "string"), `${at}: \`story\` is a list of paragraphs.`);
+    if (p.say != null) need(typeof p.say === "string", `${at}: \`say\` is one line.`);
+    if (p.type === "then") need(Array.isArray(p.phones) && Array.isArray(p.art) && p.art.length, `${at}: \`then\` needs \`phones\` and \`art\`.`);
+    if (p.type === "now") need(typeof p.star === "string" && typeof p.title === "string", `${at}: \`now\` needs \`star\` (a monster id) and \`title\`.`);
+  });
   need(Array.isArray(raw.sections) && raw.sections.length, "needs `sections`.");
   raw.sections.forEach((s: any, i: number) => {
     need(SECTION_TYPES.includes(s?.type), `section ${i + 1} has an unknown type "${s?.type}" (try: ${SECTION_TYPES.join(", ")}).`);
@@ -120,6 +165,7 @@ function parseIssue(id: string, text: string): Issue {
     lab: (["steam", "chem", "bio"] as LabStyle[]).includes(raw.lab) ? raw.lab : "bio",
     about: raw.about,
     post: raw.post,
+    pages: raw.pages,
     sections: raw.sections,
   };
 }
@@ -159,7 +205,7 @@ export function resolveImage(ref: string): string {
     if (!fs.existsSync(out)) {
       let buf: Buffer;
       try {
-        buf = execFileSync("git", ["-C", APP_DIR, "show", `${rev}:${file}`], { maxBuffer: 64 * 1024 * 1024 });
+        buf = execFileSync("git", ["-C", APP_DIR, "show", `${rev}:${file}`], { maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "pipe"] });
       } catch {
         throw new Error(`Image "${ref}": git couldn't find ${file} at ${rev} in ${APP_DIR}.`);
       }

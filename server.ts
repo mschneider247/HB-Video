@@ -44,6 +44,11 @@ app.use(assetsRouter);   // GoodToGo listing, approve / reject
 app.use(showcaseRouter);   // the shorts: four story episodes (routes/showcase.ts)
 app.use(newsletterRouter); // the Lab Report: monthly issues (routes/newsletter.ts)
 
-app.listen(PORT, () => {
+// Express 5 hands a failed listen to the callback: say so instead of claiming to run (and exiting quietly).
+app.listen(PORT, (err?: Error) => {
+  if (err) {
+    console.error(`❌ Can't start on port ${PORT}: ${err.message}. Is another HB-Video server still running?`);
+    process.exit(1);
+  }
   console.log(`HB-Video running at http://localhost:${PORT}`);
 });

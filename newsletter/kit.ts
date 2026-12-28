@@ -181,5 +181,15 @@ function drawCaptionTag(ctx: SKRSContext2D, text: string, x: number, y: number, 
   ctx.restore();
 }
 
+/** A specimen card: a monster's art on paper with its name lettered underneath. */
+export function drawSpecimen(ctx: SKRSContext2D, img: Image, name: string, o: { cx: number; cy: number; w: number; h: number; tilt?: number; unit: number; scale?: number }): void {
+  drawPaperCard(ctx, { cx: o.cx, cy: o.cy, w: o.w, h: o.h, tilt: o.tilt, unit: o.unit, scale: o.scale }, (c, w, h) => {
+    const pad = w * 0.08;
+    const side = w - pad * 2;
+    c.drawImage(img, pad, pad, side, side * (img.height / img.width));
+    inkText(c, name, { x: w / 2, y: h - pad - h * 0.13, size: h * 0.1, maxW: w * 0.9, align: "center", maxLines: 1 });
+  });
+}
+
 /** Pop-in scale for something arriving at `t` 0 (overshoots, settles by ~0.35 s). */
 export const popIn = (t: number, dur = 0.35) => Math.max(0, easeOutBack(clamp01(t / dur)));

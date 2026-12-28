@@ -6,14 +6,79 @@
   "range": "all",
   "season": "auto",
   "lab": "bio",
-  "about": "The first issue, out between Christmas and New Year: the whole story from Swollotto (April 2025) to 6.2.1, then December's news, the monsters home for the holidays, and a happy new year.",
+  "about": "The first issue, out between Christmas and New Year: the whole story from Swollotto (April 2025) to 6.2.1 in four pictures, ending on December's moving monsters and a happy new year.",
   "post": {
     "headline": "The Lab Report #1: Year One",
-    "subtitle": "From a pixel hero called Swollotto to ten hand-drawn monsters that dance, fight and grow with your habits.",
-    "intro": "In January, HabitBeast was an empty repo. Before that it was Swollotto, a habit app with a pixel-art hero and a page of stats. This first Lab Report looks back at how it got from there to ten hand-drawn monsters that dance, fight and grow with your habits, and at everything that shipped in December.",
-    "outro": "Thanks for playing, testing and sending feedback this year. Happy holidays from the lab, and see you in 2027.",
+    "subtitle": "How a pixel-art habit app turned into ten hand-drawn monsters that dance.",
+    "teaser": "Twelve months ago HabitBeast was an empty repo. Now ten hand-drawn monsters can dance. Here's the year in four pictures",
+    "intro": "Twelve months ago HabitBeast was an empty repo. Now ten hand-drawn monsters live in the lab, and as of December they can dance. This first Lab Report looks back at how they got here, and at the month they learned to move.",
+    "outro": "Thanks to everyone who played, tested and sent feedback this year. Happy holidays from the lab, and see you in 2027.",
     "hashtags": ["indiedev", "gamedev", "habits", "reactnative"]
   },
+  "pages": [
+    {
+      "type": "cover",
+      "then": { "src": "stills/swollotto-first-hero.jpg", "crop": [22, 17, 221, 218], "caption": "1 HERO · 2025" },
+      "nowCaption": "10 BEASTS · 2026",
+      "say": "Everybody say brain slugs!",
+      "story": []
+    },
+    {
+      "type": "then",
+      "heading": "Before the beasts",
+      "kicker": "APRIL 2025 → FEBRUARY 2026",
+      "title": "ONE HERO, THEN SIX BEASTS",
+      "phones": ["stills/swollotto-home.jpg", "stills/swollotto-character-sheet.jpg"],
+      "art": [
+        { "monster": "1", "art": "git:fc74abb:src/assets/monsters/frank.png" },
+        { "monster": "2", "art": "git:fc74abb:src/assets/monsters/wolf.png" },
+        { "monster": "3", "art": "git:fc74abb:src/assets/monsters/wrapps.png" },
+        { "monster": "4", "art": "git:fc74abb:src/assets/monsters/stumbles.png" },
+        { "monster": "5", "art": "git:fc74abb:src/assets/monsters/murk.png" },
+        { "monster": "6", "art": "git:fc74abb:src/assets/monsters/iggs.png" }
+      ],
+      "gap": "10 MONTHS LATER",
+      "say": "Before ze beasts, zere vas Swollotto.",
+      "short": "It started as Swollotto, a pixel hero and a wall of stats. Ten months later came six hand-drawn monsters.",
+      "story": [
+        "Swollotto came first, in April 2025: a pixel-art hero who levelled up when you drank water, ate well and moved. It worked, but it read like a spreadsheet with a sprite on top, and nobody falls for a stat sheet. Ten months later HabitBeast swapped the hero for six hand-drawn monsters.",
+        "Franky, Howe, Wrapps, Stumbles, Murk and Iggy: same habits underneath, but now they fed a creature you could actually care about instead of a number."
+      ]
+    },
+    {
+      "type": "road",
+      "heading": "The road so far",
+      "title": "THE ROAD SO FAR",
+      "say": "Some of zem even vorked.",
+      "short": "Then faces, a Closet, ranked battles, six classes, The Dig and a daily D20, one release at a time.",
+      "story": [
+        "Then the monsters kept getting more alive. Spring gave them faces, with eyes that roll and moods that follow your habits, plus a Closet full of hats and capes. Summer brought ranked battles, six classes and The Dig, a silo climb that gets harder or easier with your habits. It quickly became the most played part of the game.",
+        "In the autumn came the daily D20, with bounties and random events, and in November 6.0 gave every lab its own dice. One of them has teeth."
+      ]
+    },
+    {
+      "type": "now",
+      "heading": "December: they move",
+      "kicker": "DECEMBER · 6.1 → 6.2.1",
+      "title": "THEY MOVE NOW",
+      "star": "11",
+      "starTag": "NEW: BONDER",
+      "starMove": "flex",
+      "heroMoves": ["jump"],
+      "callouts": [
+        { "text": "WRAPPS' ARMS", "at": "arms" },
+        { "text": "ENTSY'S LEGS", "at": "legs" },
+        { "text": "EMERALD BLADES · LV 61", "at": "feet" }
+      ],
+      "stamp": "48 MOVES",
+      "say": "Happy 2027! See you in ze lab.",
+      "short": "December: every monster rigged for full-body animation, 48 moves, swappable limbs, and Bonder joins the lab.",
+      "story": [
+        "December was the big one. Every monster was cut apart into heads, torsos, arms and legs and rigged for full-body animation, so they now walk, dance and fight with a library of 48 moves. Even the shirts had to be redrawn with sleeves, because shoulders move now.",
+        "Limbs swap too. That's Iggs, my own monster, wearing Wrapps' arms, Entsy's legs and the emerald rollerblades from level 61. Bonder, the newest beast, moved into the lab. Along the way battle replays were rebuilt, new players hatch their monster on the spot, habits log in one tap, and Home got bigger monsters to show the moves off."
+      ]
+    }
+  ],
   "sections": [
     {
       "type": "masthead",

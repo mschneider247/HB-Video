@@ -5,8 +5,10 @@
 //   Shorts      the four episodes (showcase/episodes.ts): stories with no knobs
 //               but the cast. For TikTok / Reels / Shorts.
 //   Lab Report  monthly issues (newsletter/, LabReport/issues/*.json): the lab
-//               assistant presents the month, and each render comes with a
-//               cover still and the Discord / LinkedIn / Medium posts.
+//               assistant tells the month as a story in a few composite
+//               pictures (plus a LinkedIn carousel PDF), with Discord / LinkedIn /
+//               Medium posts that tell it picture by picture; the video is an
+//               optional extra.
 //
 // Each slot (intro, closer, a walk or swim B-roll) takes any real bite of the
 // right kind, or Auto (picked by seed, never the same take twice in one
@@ -26,8 +28,8 @@ const FORMATS = {
   },
   report: {
     tab: "📰 The Lab Report", where: "Discord · LinkedIn · Medium", title: "Which issue?", back: "← Issues",
-    sub: "A monthly issue presented by the lab assistant: the new art, monsters and features, plus the Discord, LinkedIn and Medium posts to go with it. Issues live in LabReport/issues/.",
-    ratios: [["16:9", "16:9 Landscape"], ["1:1", "1:1 Square"]],
+    sub: "A monthly issue presented by the lab assistant: the month told as a short story in a few busy pictures (new art, monsters and features packed together), with Discord, LinkedIn and Medium posts that tell it picture by picture. The video is optional. Issues live in LabReport/issues/.",
+    ratios: [["1:1", "1:1 Square"], ["16:9", "16:9 Landscape"]],
   },
 };
 const POST_TABS = [["discord", "Discord"], ["linkedin", "LinkedIn"], ["medium", "Medium"]];
@@ -38,10 +40,11 @@ const state = {
   lists: { shorts: null, report: null }, // items per format, from /api/episodes and /api/reports
   loadErrors: {},      // format -> why its list didn't load
   item: null,          // the picked episode / issue id
-  aspect: { shorts: "9:16", report: "16:9" },
+  aspect: { shorts: "9:16", report: "1:1" },
+  reportVideo: false,  // also render the Lab Report's video (minutes, vs seconds for the images)
   casts: loadCasts(),  // { itemKey: { slotKey: biteId | "auto" | "none" } }
   error: null,         // shown on the cast screen (generation failures)
-  result: null,        // { file, seed, describe, cast, cover?, post?, posts? }: staged in Generated/, awaiting approve/discard
+  result: null,        // { file, seed, describe, cast } (+ a report's folder, images, pdf, video, posts): staged in Generated/, awaiting approve/discard
   postTab: "discord",
   replaceFile: null,   // a render to discard once the next one lands (after "Change cast")
   actionError: null,   // shown on the result screen
@@ -103,7 +106,7 @@ function pillRow(options, current, onPick) {
   return row;
 }
 const thumbUrl = (biteId) => `/api/people/${encodeURIComponent(biteId)}/thumb`;
-const videoUrl = (file) => `/videos/${encodeURIComponent(file)}`;
+const videoUrl = (file) => `/videos/${file.split("/").map(encodeURIComponent).join("/")}`;
 const personName = (p) => p.charAt(0).toUpperCase() + p.slice(1);
 const titleCase = (s) => s.toLowerCase().replace(/(^|\s)(\w)/g, (_, a, b) => a + b.toUpperCase());
 
@@ -215,17 +218,28 @@ function renderCastScreen(root) {
   wizard.appendChild(h("div", "screen-sub", it.meta ? `${it.meta}. ${it.story}` : it.story));
   if (state.error) wizard.appendChild(errorBanner(state.error));
 
+  const report = state.format === "report";
   const field = el("div", "field");
   field.appendChild(h("label", null, "Aspect ratio"));
-  if (state.format === "report") field.appendChild(h("div", "hint", "Landscape plays inline on Discord, LinkedIn and Medium. Square fills more of the LinkedIn feed."));
+  if (report) field.appendChild(h("div", "hint", "Square works in all three places (and as LinkedIn's swipeable carousel). Landscape reads as wide headers on Medium."));
   field.appendChild(pillRow(fmt.ratios, state.aspect[state.format], (id) => { state.aspect[state.format] = id; render(); }));
   wizard.appendChild(field);
 
-  for (const slot of it.slots) wizard.appendChild(slotField(it, slot));
+  if (report) {
+    const check = el("label", "check-field");
+    const box = document.createElement("input");
+    box.type = "checkbox"; box.checked = state.reportVideo;
+    box.addEventListener("change", () => { state.reportVideo = box.checked; render(); });
+    check.appendChild(box);
+    check.appendChild(document.createTextNode(" 🎬 Also render the video (about a minute long, takes a few minutes; voices + app sounds)"));
+    wizard.appendChild(check);
+  }
+  // The person slots only exist in the video.
+  if (!report || state.reportVideo) for (const slot of it.slots) wizard.appendChild(slotField(it, slot));
 
   const btnRow = el("div", "btn-row");
-  btnRow.appendChild(actionButton("btn-primary", state.format === "report" ? "📰 Generate issue" : "🎬 Generate", () => runGenerate()));
-  btnRow.appendChild(actionButton("btn-ghost", "↺ Back to defaults", () => { state.casts[it.key] = {}; saveCasts(); render(); }));
+  btnRow.appendChild(actionButton("btn-primary", report ? (state.reportVideo ? "📰 Make the issue + video" : "📰 Make the issue") : "🎬 Generate", () => runGenerate()));
+  if (!report || state.reportVideo) btnRow.appendChild(actionButton("btn-ghost", "↺ Back to defaults", () => { state.casts[it.key] = {}; saveCasts(); render(); }));
   wizard.appendChild(btnRow);
   root.appendChild(wizard);
 }
@@ -283,9 +297,11 @@ function renderGeneratingScreen(root) {
   const wizard = el("div", "wizard");
   const block = el("div", "loading-block");
   block.appendChild(el("div", "spinner"));
-  block.appendChild(h("div", null, state.format === "report"
-    ? `Rendering ${it.title}… about a minute of video, every frame drawn, then the posts and cover.`
-    : `Rendering ${it.title}… every frame is drawn, so give it a few minutes.`));
+  block.appendChild(h("div", null, state.format !== "report"
+    ? `Rendering ${it.title}… every frame is drawn, so give it a few minutes.`
+    : state.reportVideo
+      ? `Making ${it.title}: the images and posts, then about a minute of video (every frame drawn, so a few minutes).`
+      : `Making ${it.title}: drawing the images and writing the posts… a few seconds.`));
   wizard.appendChild(block);
   root.appendChild(wizard);
 }
@@ -339,11 +355,38 @@ function castStrip(it) {
   return wrap;
 }
 
+/** A report's images in posting order (click one for full size), then its folder's other files. */
+function imageGrid(r) {
+  const wrap = el("div", "field");
+  wrap.appendChild(h("label", null, `Images (${r.images.length})`));
+  wrap.appendChild(h("div", "hint", `All in Generated/${r.folder}/, numbered in posting order: drag them from there into Discord, LinkedIn or Medium.`));
+  const grid = el("div", "image-grid");
+  r.images.forEach((im) => {
+    const a = document.createElement("a");
+    a.href = videoUrl(`${r.folder}/${im.file}`); a.target = "_blank"; a.rel = "noopener"; a.className = "image-card"; a.title = im.file;
+    const img = document.createElement("img");
+    img.src = a.href; img.loading = "lazy"; img.alt = im.caption;
+    a.appendChild(img);
+    a.appendChild(h("div", "image-caption", `${im.file.slice(0, 2)} · ${im.caption}`));
+    grid.appendChild(a);
+  });
+  wrap.appendChild(grid);
+  const links = el("div", "btn-row");
+  for (const [file, label] of [[r.pdf, "📄 carousel.pdf (LinkedIn)"], ["posts.md", "📝 posts.md"]]) {
+    if (!file) continue;
+    const a = document.createElement("a");
+    a.href = videoUrl(`${r.folder}/${file}`); a.target = "_blank"; a.rel = "noopener"; a.textContent = label; a.className = "btn btn-ghost link-btn";
+    links.appendChild(a);
+  }
+  wrap.appendChild(links);
+  return wrap;
+}
+
 /** The issue's posts: a tab per platform, the text ready to paste, a copy button. Switching tabs doesn't re-render (the video keeps playing). */
 function postsPanel(r) {
   const wrap = el("div", "field");
   wrap.appendChild(h("label", null, "Posts"));
-  wrap.appendChild(h("div", "hint", "Written from the issue file, so they match the video. Discord and LinkedIn are plain text; Medium is markdown (paste it, then embed the video where it says)."));
+  wrap.appendChild(h("div", "hint", "Written from the issue file, around the images. Discord: paste, then attach the images in order. LinkedIn: paste, then add carousel.pdf as a document (or the images). Medium is markdown: paste, then drag each image onto its ![…](file) marker."));
   const box = el("textarea", "post-text");
   box.readOnly = true;
   box.spellcheck = false;
@@ -385,33 +428,22 @@ function renderResultScreen(root) {
   wizard.appendChild(h("div", "screen-title", `${it.icon} ${it.title}`));
   if (state.actionError) wizard.appendChild(errorBanner(state.actionError));
 
-  const frame = el("div", "video-frame");
-  const video = document.createElement("video");
-  video.src = videoUrl(r.file);
-  video.controls = true;
-  video.autoplay = true;
-  video.loop = true;
-  video.playsInline = true;
-  frame.appendChild(video);
-  wizard.appendChild(frame);
+  const report = state.format === "report";
+  const videoFile = report ? (r.video ? `${r.folder}/${r.video}` : null) : r.file;
+  if (videoFile) {
+    const frame = el("div", "video-frame");
+    const video = document.createElement("video");
+    video.src = videoUrl(videoFile);
+    video.controls = true;
+    video.autoplay = true;
+    video.loop = true;
+    video.playsInline = true;
+    frame.appendChild(video);
+    wizard.appendChild(frame);
+  }
 
-  if (r.posts) {
-    if (r.cover) {
-      const row = el("div", "companions");
-      const img = document.createElement("img");
-      img.src = videoUrl(r.cover); img.alt = "Cover still"; img.className = "cover-thumb";
-      row.appendChild(img);
-      const links = el("div", "companion-links");
-      links.appendChild(h("div", "hint", "Cover still: the thumbnail for Medium and the LinkedIn post. Both files go to GoodToGo/ with the video on Approve."));
-      for (const [file, label] of [[r.cover, "🖼️ Cover .jpg"], [r.post, "📝 All posts .md"]]) {
-        if (!file) continue;
-        const a = document.createElement("a");
-        a.href = videoUrl(file); a.download = file; a.textContent = label; a.className = "btn btn-ghost";
-        links.appendChild(a);
-      }
-      row.appendChild(links);
-      wizard.appendChild(row);
-    }
+  if (report && r.images) {
+    wizard.appendChild(imageGrid(r));
     wizard.appendChild(postsPanel(r));
   }
 
@@ -431,7 +463,7 @@ function renderResultScreen(root) {
       e.target.disabled = true;
     }));
   }
-  btnRow.appendChild(actionButton("btn-ghost", "🎭 Change cast", () => {
+  btnRow.appendChild(actionButton("btn-ghost", report ? "⚙️ Change options" : "🎭 Change cast", () => {
     state.replaceFile = r.file;   // discarded once the new render lands, or on ← back
     clearResult();
     state.screen = "cast";
@@ -454,11 +486,17 @@ async function runGenerate() {
   render();
   try {
     const opts = { aspectRatio: state.aspect[state.format], cast: castOf(it.key) };
-    const resp = state.format === "report" ? await Api.generateReport(it.id, opts) : await Api.generate(it.id, opts);
-    state.result = {
-      file: resp.file, seed: resp.seed ?? null, describe: resp.describe ?? null, cast: resp.cast ?? null,
-      cover: resp.cover ?? null, post: resp.post ?? null, posts: resp.posts ?? null,
-    };
+    if (state.format === "report") {
+      const resp = await Api.generateReport(it.id, { ...opts, video: state.reportVideo });
+      // The folder is the render: Approve / Discard move or delete all of it.
+      state.result = {
+        file: resp.folder, folder: resp.folder, images: resp.images, pdf: resp.pdf, video: resp.video, posts: resp.posts,
+        seed: resp.seed ?? null, describe: resp.describe ?? null, cast: resp.cast ?? null,
+      };
+    } else {
+      const resp = await Api.generate(it.id, opts);
+      state.result = { file: resp.file, seed: resp.seed ?? null, describe: resp.describe ?? null, cast: resp.cast ?? null };
+    }
     state.actionError = null;
     state.screen = "result";
     // The new render replaces the old one: clean it up.

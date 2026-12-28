@@ -6,7 +6,7 @@
 
 A TypeScript/Node.js toolchain for generating videos of **HabitBeast** (indie gamified habit tracker with PvP battles) monsters. Output channels:
 1. **Social media marketing content**: short vertical videos for TikTok / Instagram / Shorts (the episodes)
-2. **The Lab Report**: a monthly newsletter video plus its posts, for Discord / LinkedIn / Medium (since Dec 2026)
+2. **The Lab Report**: a monthly newsletter of images + posts (and optionally a video), for Discord / LinkedIn / Medium (since Dec 2026)
 3. **In-app fight scenes**: eventually triggered by PvP battles inside HabitBeast
 
 Since Dec 2026 (app 6.2 / 6.2.1) every video draws the **app's own monster rigs**:
@@ -38,8 +38,8 @@ replaced it is retired too (see [Retired](#retired-dec-2026)).
 |------|---------|
 | `server.ts` | Thin Express bootstrap: static serving, output folders, mounts `routes/assets.ts`, `routes/showcase.ts` and `routes/newsletter.ts`. |
 | `routes/showcase.ts` | The episodes: `GET /api/episodes` (with each one's person slots and the bites each can take), `GET /api/people/:id/thumb` (a 9:16 still of a bite), `POST /api/generate/episode/:id` (`{aspectRatio, seed, cast}` → `{file, seed, describe, cast}`; a bad pick is a 400), full 1080p in 9:16 / 1:1 / 16:9. The cast is the only option. |
-| `routes/newsletter.ts` | The Lab Report: `GET /api/reports` (each issue's number, month, season, range, sections and its two person slots), `POST /api/generate/report/:id` (`{aspectRatio: "16:9" \| "1:1", seed, cast}` → `{file, cover, post, posts: {discord, linkedin, medium}, seed, describe, cast}`). Writes `<stem>.mp4`, `<stem>.jpg` (cover) and `<stem>.md` (all three posts). |
-| `routes/assets.ts` | Review flow: `GET /api/goodtogo`, `POST /api/approve` (Generated/ → GoodToGo/), `POST /api/reject`. Both carry a render's companions (same stem, `.md` / `.jpg`) along with the video. |
+| `routes/newsletter.ts` | The Lab Report: `GET /api/reports` (each issue's number, month, season, range, pages, sections and its two person slots), `POST /api/generate/report/:id` (`{aspectRatio: "1:1" \| "16:9", seed, video, cast}` → `{folder, images, pdf, video, posts: {discord, linkedin, medium}, seed, describe, cast}`). The cast only matters with `video: true`. |
+| `routes/assets.ts` | Review flow: `GET /api/goodtogo`, `POST /api/approve` (Generated/ → GoodToGo/), `POST /api/reject`. A render is an episode's `.mp4` or a Lab Report folder (`labreport_…`), moved or deleted whole. |
 | `rig/appRig.ts` | **The bridge.** Bundles the app's rig + constants modules with esbuild into `.cache/appRig.cjs` (rebuilt when anything under `src/components/monster/rig`, `src/constants` or `src/types` is newer), with shims for React Native, Reanimated, Firebase and AsyncStorage, and image `require`s turned into absolute file paths. `loadAppRig()` boots CanvasKit, wires RN Skia's web `JsiSkApi` in as `@shopify/react-native-skia`, and returns `{CanvasKit, Skia, rig}` (rig = namespaces: `draw`, `moves`, `battle`, `idle`, `rigs`, `outfit`, `clothing`, `monsters`, `actions`, `specs`, ...). |
 | `rig/host.ts` | `RigActor` (with `tempo`: moves play faster; `secs(move)` is the sped-up length): a Node port of the host logic in the app's `RiggedMonster.tsx`: loads one monster + outfit (layer order, sleeves, arm drawings, eye states, mouths, shadows, boards / blades, donor limbs and eyes, critters), schedules moves on a timeline (`play`, `playNamed`), seeded idle blinks and critter beats, held-item physics stepped on a fixed frame grid, and `draw(canvas, t, x, y, width)` → the app's `drawRig`. |
 | `rig/layer.ts` | `RigLayer`: an RGBA CanvasKit surface the actors draw into, then unpremultiplied and composited onto the napi canvas frame (optionally at a lower internal scale). |
@@ -74,11 +74,11 @@ replaced it is retired too (see [Retired](#retired-dec-2026)).
 | `utils/busyGuard.ts` | One render at a time (a second request gets a 409 instead of fighting for the CPU). |
 | `utils/ffmpeg.ts` | ffmpeg path discovery (its older clip helpers served the retired pipeline). |
 | `capture/` | Real-app capture pipeline (UiAutomator2 / adb), separate from the rig videos. |
-| `newsletter/` | 📰 The Lab Report (see below): `issue.ts` (issue + timeline loading, image refs), `season.ts` (the release date picks the dressing), `presenter.ts` (the assistant hosts), `kit.ts` (stage, cards, photos, crossfade), `slides.ts` + `rigSlides.ts` (the section builders), `build.ts` (the running order and cast), `post.ts` (Discord / LinkedIn / Medium). |
+| `newsletter/` | 📰 The Lab Report (see below): `issue.ts` (issue + timeline loading, image refs), `season.ts` (the release date picks the dressing), `presenter.ts` (the assistant hosts), `kit.ts` (stage, cards, photos, crossfade), `pages.ts` (the pictures: cover, then, road, now), `slides.ts` + `rigSlides.ts` (the video's section builders), `build.ts` (the running order, cast, `writeStills`), `post.ts` (Discord / LinkedIn / Medium, told picture by picture), `pdf.ts` (JPEGs → a PDF, no library), `output.ts` (`makeIssue`: one folder per render). |
 | `LabReport/` | The newsletter's data: `timeline.json` (every release since Swollotto), `issues/YYYY-MM.json`, `stills/` (old screenshots, downsized), `digests/` (from `tools/labReportDigest.ts`). Not under `newsletter/` because Windows folders are case-insensitive. |
 | `tools/labReportDigest.ts` | A month's raw material from the habitBeast repo's git (version bump, commit subjects, new art by kind, release notes touched, a timeline entry stub) → `LabReport/digests/YYYY-MM.md`. Reads dates and subjects only. |
-| `tools/renderIssue.ts` | Render an issue without the server: `npx ts-node --transpile-only tools/renderIssue.ts <YYYY-MM> [seed] [16:9\|1:1] [intro=…] [closer=…] [--stills] [--only=type,…]`. |
-| `public/` | The wizard: pick a format (Shorts / The Lab Report), then an episode or issue → cast it (a thumbnail grid per person slot, Auto by default; picks remembered per episode in localStorage) + aspect ratio → it renders → Reroll (keeps picks, re-rolls Auto) / Keep these people / Change cast / Approve / Discard. A Lab Report result also shows the cover and each post in a tab with a copy button. Vanilla JS, no build step. |
+| `tools/renderIssue.ts` | Render an issue without the server: `npx ts-node --transpile-only tools/renderIssue.ts <YYYY-MM> [seed] [1:1\|16:9] [--video] [intro=…] [closer=…]`; `--sheet [--only=type,…]` for a contact sheet of the motion. |
+| `public/` | The wizard: pick a format (Shorts / The Lab Report), then an episode or issue → cast it (a thumbnail grid per person slot, Auto by default; picks remembered per episode in localStorage) + aspect ratio → it renders → Reroll (keeps picks, re-rolls Auto) / Keep these people / Change cast / Approve / Discard. A Lab Report makes images + posts by default (the person slots appear when **Also render the video** is ticked) and shows the images, the carousel PDF and each post in a tab with a copy button. Vanilla JS, no build step. |
 | `archive/legacy/` | The retired sprite pipeline, kept for reference (not compiled). |
 
 ---
@@ -195,9 +195,25 @@ The app repo must have its `node_modules` installed (`canvaskit-wasm`,
 
 ## The Lab Report
 
-A monthly issue is a JSON file (`LabReport/issues/YYYY-MM.json`) listing sections in
-order; `newsletter/build.ts` turns each into one segment and chains them with 0.4s
-crossfades (no flash cuts). The lab assistant (`Presenter`) stands in a corner and
+A monthly issue is a JSON file (`LabReport/issues/YYYY-MM.json`) with two lists:
+`pages` (the pictures, and the story told with them) and `sections` (the video's
+running order). It's published as **images + posts** first. Each page is one composite
+poster drawn by `newsletter/pages.ts`, packing several things into one beat of the
+story, and each carries its own words (`story`, `short`, `heading`, her `say` line).
+`post.ts` writes all three posts from those, so the pictures and the words tell the same
+story in the same order, with no changelog lists. `writeStills` draws the pages as
+`01-<name>.jpg`, …; `output.ts` adds `carousel.pdf` and `posts.md`, all in one folder.
+Images only: no video segments are encoded and no footage or voices are read, so it takes seconds.
+
+| Page | What it packs together |
+|------|------------------------|
+| `cover` | The masthead (a serif nameplate on paper), a taped polaroid of where it started (`then`, an image ref with an optional `crop`), an ink arrow to the whole roster posing in their fits, the season's greeting |
+| `then` | Old screenshots on phones beside the first monster art on specimen cards, a strip of tape saying how long it took (`gap`) |
+| `road` | Every milestone as a stop on a board-game path (snaking so it ends bottom right, away from her corner), START to YOU ARE HERE, with Iggs standing at the end of the road |
+| `now` | The month's `star` and Iggs mid-move, onion-skinned like an animator's frames (two earlier frames tinted under the real one); lab-diagram `callouts` found from where he's actually drawn (the hands are searched for, not guessed); a rubber `stamp`; the sign-off and habitbeast.com |
+
+The **video** is opt-in: `newsletter/build.ts` turns each section into one segment and
+chains them with 0.4s crossfades (no flash cuts). The lab assistant (`Presenter`) stands in a corner and
 says each section's `say` lines in comic bubbles, one assistant sound per line; a
 line lasts 1.5–3s depending on its word count. The person slots are the same machinery
 as the episodes (`resolveSlots` / `slotOptions` in `showcase/episodes.ts`): **Hello**
@@ -221,7 +237,7 @@ Dec 1 – Jan 20); `"winter"` / `"plain"` force it. Image refs: `stills/<file>`,
 `app:<path>` (habitBeast repo), `git:<rev>:<path>` (pulled with `git show` once and
 cached in `.cache/labreport/git/`).
 
-A 16:9 issue of about 70s renders in a few minutes; `--stills` makes a contact sheet in seconds.
+Images + posts take about 5s; a 16:9 video of about 70s takes about 5 minutes; `--sheet` makes a contact sheet of the motion in seconds.
 
 ---
 

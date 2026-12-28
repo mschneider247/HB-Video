@@ -8,12 +8,16 @@
 //   timeline  the milestones (LabReport/timeline.json) on a track the camera
 //             rides along: a card per release, its date under the line.
 //             Its month's milestones in a monthly issue, all of them in an
-//             all-time one. Long gaps are drawn dashed.
+//             all-time one. Long gaps are drawn dashed. Its still is a poster
+//             with every release on one image.
 //   outro     the season's sign-off (fireworks + HAPPY <year> in winter),
 //             then habitbeast.com, free to play, no ads.
 //   creator   a person bite (Michael saying hi) framed as a card, with
 //             captions: the cast slots of an issue.
 // The rig sections (then/now, changelog, spotlight, family) are in rigSlides.ts.
+//
+// These are the video's sections. The issue's images are drawn separately
+// (newsletter/pages.ts).
 // ----------------------------------------------------------------
 import { SKRSContext2D, Image, clamp01, easeInOutCubic, easeOutExpo, drawPopText, registerFonts, FONT_BANGERS } from "../utils/canvasKit";
 import { drawSticker } from "../showcase/popups";
@@ -105,8 +109,8 @@ export async function buildGallery(k: ReportCtx, s: Of<"gallery">): Promise<Slid
     return {
       ...it,
       x: wide ? x0 + cw * (0.1 + 0.8 * u) : W * (0.17 + 0.68 * u),
-      y: (wide ? H * 0.58 : H * 0.42) + (i % 2 ? 1 : -1) * unit * 0.018,
-      h: tall ? (wide ? H * 0.6 : H * 0.44) : (wide ? H * 0.48 : H * 0.36),
+      y: (wide ? H * 0.58 : H * 0.385) + (i % 2 ? 1 : -1) * unit * 0.018,
+      h: tall ? (wide ? H * 0.6 : H * 0.4) : (wide ? H * 0.48 : H * 0.34),
       tilt: TILTS[i % TILTS.length],
       at: ARRIVE + i * EVERY,
     };
@@ -175,6 +179,7 @@ export async function buildTimeline(k: ReportCtx, s: Of<"timeline">): Promise<Sl
   };
   const audio = cues(...arrive.flatMap(a => [sfx("tapChip", a, { gain: 0.7 }), sfx("habitComplete", a + 0.05, { gain: 0.3 })]), ...pres.audio());
 
+  const title = s.title ?? (k.issue.range === "all" ? "THE STORY SO FAR" : `RELEASED IN ${monthLabel(k.issue.month)}`);
   return slide(k, END, `timeline of ${ms.length} (${k.issue.range})`, audio, async (ctx, f, env) => {
     const t = f / fps;
     drawStage(ctx, k, t);
@@ -228,7 +233,7 @@ export async function buildTimeline(k: ReportCtx, s: Of<"timeline">): Promise<Sl
       drawMilestoneCard(ctx, { x, y: L.cardCY, w: L.cardW, h: L.cardH, tilt: i % 2 ? 1.4 : -1.4, scale: pop, unit, accent: k.accent, alpha: 1 - 0.7 * past }, m, imgs[i]);
     });
 
-    drawPopText(ctx, s.title ?? "", { x: L.focusX, y: L.titleY, size: unit * 0.062, maxW: wide ? cw * 0.9 : W * 0.9, appear: t / 0.3, color: "#FFFFFF", tilt: -2 });
+    drawPopText(ctx, title, { x: L.focusX, y: L.titleY, size: unit * 0.062, maxW: wide ? cw * 0.9 : W * 0.9, appear: t / 0.3, color: "#FFFFFF", tilt: -2 });
     pres.draw(ctx, t, k.T0 + t);
     drawFront(ctx, k, t);
     crossfade(ctx, env, t);
@@ -249,21 +254,29 @@ function drawMilestoneCard(ctx: SKRSContext2D, o: { x: number; y: number; w: num
       tx = pad * 1.8 + iw;
     }
     const tw = w - tx - pad;
-    // Version chip (the app's name for anything before HabitBeast).
-    const chip = m.version ? `v${m.version}` : m.app.toUpperCase();
-    registerFonts();
     const cs = h * 0.065;
-    c.save();
-    c.font = `${cs}px "${FONT_BANGERS}"`;
-    const cwid = c.measureText(chip).width + cs * 0.9;
-    c.fillStyle = o.accent; c.strokeStyle = INK; c.lineWidth = Math.max(2, o.unit * 0.004);
-    c.beginPath(); c.roundRect(tx, pad, cwid, cs * 1.5, cs * 0.75); c.fill(); c.stroke();
-    c.fillStyle = INK; c.textBaseline = "middle"; c.textAlign = "center";
-    c.fillText(chip, tx + cwid / 2, pad + cs * 0.78);
-    c.restore();
+    drawChip(c, chipText(m), tx, pad, cs, o.accent, o.unit);
     const th = inkText(c, m.title, { x: tx, y: pad + cs * 2.1, size: h * 0.105, maxW: tw, maxLines: 2 });
     inkText(c, m.line, { x: tx, y: pad + cs * 2.1 + th + h * 0.035, size: h * 0.068, maxW: tw, maxLines: 4, color: "rgba(18,16,14,0.72)", lineH: 1.1 });
   });
+}
+
+/** Version chip text: the version, or the app's name for anything before HabitBeast ("THE START" when the title already says it). */
+const chipText = (m: { version: string | null; app: string; title: string }) =>
+  (m.version ? `v${m.version}` : m.app.toUpperCase() === m.title.toUpperCase() ? "THE START" : m.app.toUpperCase());
+
+/** A rounded accent chip with ink text, top-left at (x, y); `cs` is the font size. */
+function drawChip(c: SKRSContext2D, text: string, x: number, y: number, cs: number, accent: string, unit: number): number {
+  registerFonts();
+  c.save();
+  c.font = `${cs}px "${FONT_BANGERS}"`;
+  const w = c.measureText(text).width + cs * 0.9;
+  c.fillStyle = accent; c.strokeStyle = INK; c.lineWidth = Math.max(2, unit * 0.004);
+  c.beginPath(); c.roundRect(x, y, w, cs * 1.5, cs * 0.75); c.fill(); c.stroke();
+  c.fillStyle = INK; c.textBaseline = "middle"; c.textAlign = "center";
+  c.fillText(text, x + w / 2, y + cs * 0.78);
+  c.restore();
+  return w;
 }
 
 // ---------------------------------------------------------------- outro

@@ -26,9 +26,10 @@ const Api = {
   generate: (episode, opts) => postJson(`/api/generate/episode/${encodeURIComponent(episode)}`, opts),
   /** The Lab Report issues (routes/newsletter.ts → LabReport/issues/*.json). */
   reports: () => getJson("/api/reports"),
-  /** opts: { aspectRatio: "16:9" | "1:1", seed?, cast: { intro, closer } } → { file, cover, post, posts: { discord, linkedin, medium }, seed, describe, cast } */
+  /** opts: { aspectRatio: "1:1" | "16:9", seed?, video?: boolean, cast: { intro, closer } }
+   *  → { folder, images: [{ file, caption, section }], pdf, video, posts: { discord, linkedin, medium }, seed, describe, cast } (files relative to the folder) */
   generateReport: (issue, opts) => postJson(`/api/generate/report/${encodeURIComponent(issue)}`, opts),
-  /** Moves / deletes the video and its companions (.md, .jpg) together. */
+  /** `file`: an episode's .mp4 or a Lab Report's folder, as the generate call returned it. */
   approve: (file) => postJson("/api/approve", { file }),
   reject:  (file) => postJson("/api/reject", { file }),
 };
